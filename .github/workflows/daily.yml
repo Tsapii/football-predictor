@@ -1,0 +1,62 @@
+name: daily-update
+
+on:
+  schedule:
+    - cron: "15 5,15 * * *"   # naponta kétszer (UTC): eredmények + új tippek
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: football
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Az adatbázis egy külön "data" ágon él (mindig 1 commit, így a repo nem hízik)
+      - name: Restore data branch
+        run: |
+          if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
+            git fetch --depth=1 origin data
+            git checkout FETCH_HEAD -- data
+          fi
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Update data, retrain, predict
+        run: python -m src.run
+        env:
+          API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+
+      - name: Save database to data branch
+        run: |
+          git config user.name "football-bot"
+          git config user.email "football-bot@users.noreply.github.com"
+          git checkout -q --orphan data-snapshot
+          git rm -rf -q --cached .
+          git add -f data/football.db
+          git commit -q -m "data snapshot $(date -u +%F-%H%M)"
+          git push --force origin data-snapshot:data
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - id: deploy
+        uses: actions/deploy-pages@v4

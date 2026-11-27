@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Foci predikciók</title>
+<style>
+:root{--bg:#0f1419;--card:#18202a;--line:#263241;--txt:#e6edf3;--mut:#8b98a8;--acc:#3fb950;--mid:#d29922;--low:#4b5a6c;--bar:#2a3646}
+@media (prefers-color-scheme:light){:root{--bg:#f5f7fa;--card:#fff;--line:#dde3ea;--txt:#16202b;--mut:#5f6c7b;--acc:#1a8f3a;--mid:#b07a0a;--low:#9aa7b5;--bar:#e6ebf1}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{padding:20px 16px 8px;max-width:1100px;margin:0 auto}
+h1{margin:0;font-size:22px}
+.sub{color:var(--mut);font-size:13px;margin-top:2px}
+.banner{background:#5a3b00;color:#ffd58a;padding:8px 16px;text-align:center;font-size:13px}
+main{max-width:1100px;margin:0 auto;padding:8px 16px 40px}
+.tabs{display:flex;gap:6px;margin:12px 0}
+.tabs button,select{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font:inherit;cursor:pointer}
+.tabs button.on{border-color:var(--acc);color:var(--acc);font-weight:600}
+.filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.meta{display:flex;justify-content:space-between;color:var(--mut);font-size:12px;margin-bottom:6px}
+.teams{font-weight:600;font-size:16px;margin-bottom:10px}
+.teams span{color:var(--mut);font-weight:400;padding:0 4px}
+.row{display:grid;grid-template-columns:128px 1fr 118px;align-items:center;gap:8px;margin:5px 0;font-size:13px}
+.row.focus .lbl{font-weight:700}
+.bar{height:8px;background:var(--bar);border-radius:4px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--low)}
+.bar i.mid{background:var(--mid)}.bar i.hi{background:var(--acc)}
+.pct{text-align:right;font-variant-numeric:tabular-nums}
+.pct small{color:var(--mut);margin-left:4px}
+details{margin-top:8px;color:var(--mut);font-size:12px}
+details summary{cursor:pointer}
+table{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0 20px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--mut);font-weight:500}
+h2{font-size:16px;margin:22px 0 4px}
+.note{color:var(--mut);font-size:13px;margin:0 0 6px}
+.ok{color:var(--acc)}.no{color:#f85149}
+.empty{color:var(--mut);padding:30px 0;text-align:center}
+.wrap{overflow-x:auto}
+@media (max-width:420px){.row{grid-template-columns:100px 1fr 80px}}
+</style>
+</head>
+<body>
+<div id="banner"></div>
+<header>
+  <h1>⚽ Foci predikciók</h1>
+  <div class="sub" id="sub">Betöltés…</div>
+</header>
+<main>
+  <div class="tabs">
+    <button id="t-matches" class="on">Meccsek</button>
+    <button id="t-perf">Teljesítmény</button>
+  </div>
+  <section id="matches">
+    <div class="filters">
+      <select id="f-league"></select>
+      <select id="f-day"></select>
+      <select id="f-sort"></select>
+    </div>
+    <div class="grid" id="grid"></div>
+  </section>
+  <section id="perf" hidden></section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pct = p => (p * 100).toFixed(0) + '%';
+const fmt = (v, d = 1) => v == null ? '–' : Number(v).toFixed(d);
+let D = null;
+
+function level(m, p) {
+  const hi = ['home','draw','away'].includes(m) ? [0.55, 0.42] : [0.70, 0.60];
+  return p >= hi[0] ? 'hi' : p >= hi[1] ? 'mid' : '';
+}
+function dayKey(ts) { return new Date(ts * 1000).toLocaleDateString('hu-HU', {weekday:'long', month:'long', day:'numeric'}); }
+function timeOf(ts) { return new Date(ts * 1000).toLocaleTimeString('hu-HU', {hour:'2-digit', minute:'2-digit'}); }
+
+function matchCard(g, sortKey) {
+  const rows = Object.keys(D.markets).map(m => {
+    const p = g.probs[m]; if (p == null) return '';
+    const mk = g.market && g.market[m];
+    const edge = mk != null ? p - mk : null;
+    const sub = mk != null ? `piac ${pct(mk)}` : `@${(1 / p).toFixed(2)}`;
+    return `<div class="row ${m === sortKey ? 'focus' : ''}"><span class="lbl">${esc(D.markets[m])}</span>
+      <div class="bar"><i class="${level(m, p)}" style="width:${Math.round(p * 100)}%"></i></div>
+      <span class="pct" title="${edge != null ? 'eltérés a piactól: ' + (edge * 100).toFixed(1) + ' százalékpont' : 'nincs odds'}">${pct(p)}<small>${sub}</small></span></div>`;
+  }).join('');
+  const c = g.ctx;
+  return `<div class="card"><div class="meta"><span>${esc(g.league)}${g.round ? ' · ' + esc(g.round) : ''}</span><span>${timeOf(g.ts)}</span></div>
+    <div class="teams">${esc(g.home)}<span>–</span>${esc(g.away)}</div>${rows}
+    <details><summary>Háttér</summary>
+      <div>Tabella: ${fmt(c.home_pos, 0)}. vs ${fmt(c.away_pos, 0)}. · Elo: ${fmt(c.home_elo, 0)} vs ${fmt(c.away_elo, 0)}</div>
+      <div>Utolsó 5 (lőtt/kapott): ${fmt(c.home_gf5)}/${fmt(c.home_ga5)} vs ${fmt(c.away_gf5)}/${fmt(c.away_ga5)}</div>
+      <div>Over 2.5 az utolsó 10-ben: ${fmt(c.home_ov25 * 100, 0)}% vs ${fmt(c.away_ov25 * 100, 0)}%</div>
+      <div>Játékos-forma (átl. értékelés): ${fmt(c.home_rating, 2)} vs ${fmt(c.away_rating, 2)}</div>
+      <div>Várható gólok (forma alapján): ${fmt(c.exp_goals, 2)}</div>
+    </details></div>`;
+}
+
+function renderMatches() {
+  const lg = $('#f-league').value, day = $('#f-day').value, sort = $('#f-sort').value;
+  let list = D.upcoming.filter(g => (!lg || g.league === lg) && (!day || dayKey(g.ts) === day));
+  if (sort !== 'time') list = [...list].sort((a, b) => (b.probs[sort] ?? 0) - (a.probs[sort] ?? 0));
+  $('#grid').innerHTML = list.length ? list.map(g => matchCard(g, sort)).join('')
+    : `<div class="empty">${esc(D.error || 'Nincs a szűrésnek megfelelő közelgő meccs.')}</div>`;
+}
+
+function renderPerf() {
+  const names = D.markets;
+  const hold = Object.entries(D.holdout).map(([m, h]) => {
+    const skill = 1 - h.brier / h.brier_base;
+    return `<tr><td>${esc(m === 'result' ? '1X2' : names[m])}</td><td>${h.n}</td><td>${h.brier.toFixed(4)}</td>
+      <td>${h.brier_base.toFixed(4)}</td><td class="${skill > 0 ? 'ok' : 'no'}">${(skill * 100).toFixed(1)}%</td>
+      <td>${pct(h.accuracy)}</td></tr>`;
+  }).join('');
+  const live = Object.entries(D.live_track).map(([m, t]) =>
+    `<tr><td>${esc(names[m])}</td><td>${t.n}</td><td>${t.brier.toFixed(4)}</td>
+     <td>${t.accuracy == null ? '–' : pct(t.accuracy)}</td><td>${t.conf_n}</td><td>${t.conf_hit == null ? '–' : pct(t.conf_hit)}</td></tr>`).join('');
+  const cal = (D.holdout.over25?.calibration || []).map(b =>
+    `<tr><td>${pct(b.p)}</td><td>${pct(b.actual)}</td><td>${b.n}</td></tr>`).join('');
+  const settled = D.settled.slice(0, 40).map(s => {
+    const mark = ok => `<span class="${ok ? 'ok' : 'no'}">${ok ? '✓' : '✗'}</span>`;
+    const pick = ['home', 'draw', 'away'].reduce((a, b) => s.probs[a] > s.probs[b] ? a : b);
+    return `<tr><td>${esc(s.home)} – ${esc(s.away)}</td><td>${esc(s.score)}</td>
+      <td>${pct(s.probs.over25)} ${mark((s.probs.over25 > .5) === s.actual.over25)}</td>
+      <td>${pct(s.probs.btts)} ${mark((s.probs.btts > .5) === s.actual.btts)}</td>
+      <td>${esc(D.markets[pick])} ${mark(s.actual[pick])}</td></tr>`;
+  }).join('');
+  const hist = (D.history || []).slice(-12).reverse().map(h =>
+    `<tr><td>${esc(h.run_at.slice(0, 16).replace('T', ' '))}</td><td>${h.n_train}</td>
+     <td>${h.brier_skill?.over25 != null ? (h.brier_skill.over25 * 100).toFixed(1) + '%' : '–'}</td>
+     <td>${h.brier_skill?.result != null ? (h.brier_skill.result * 100).toFixed(1) + '%' : '–'}</td></tr>`).join('');
+  const methodName = {base: 'csak saját modell', market: 'csak piac (odds)', stack: 'saját modell + piac együtt'};
+  const stackRows = Object.entries(D.odds?.stack || {}).map(([m, s]) =>
+    `<tr><td>${esc(m === 'result' ? '1X2' : names[m])}</td><td>${s.n}</td><td>${esc(methodName[s.method] || s.method)}</td>
+     <td>${s.brier_base ?? '–'}</td><td>${s.brier_market ?? '–'}</td><td>${s.brier_stack ?? '–'}</td></tr>`).join('');
+  const tl = (D.tuning?.log || []).slice().reverse().map(t =>
+    `<tr><td>${esc(t.at.slice(0, 10))}</td><td>${t.tested}</td><td>${(t.current_score * 100).toFixed(2)}%</td>
+     <td>${(t.best_score * 100).toFixed(2)}%</td><td>${t.switched ? '<span class="ok">váltott</span>' : 'maradt'}</td></tr>`).join('');
+  const cfg = D.tuning?.cfg;
+  $('#perf').innerHTML = `
+    <h2>Odds-integráció</h2>
+    <p class="note">A rendszer a tipp mellé eltárolja a meccs előtti bookmaker-valószínűséget is. Ha egy piacon összegyűlt legalább 200 lezárt meccs, időrendi teszten összeméri a három lehetőséget (Brier-hiba, kisebb a jobb), és automatikusan a legjobbat használja. Addig a saját modell dönt.</p>
+    <div class="wrap"><table><tr><th>Piac</th><th>Lezárt meccs</th><th>Használt módszer</th><th>Saját</th><th>Piac</th><th>Együtt</th></tr>${stackRows || '<tr><td colspan=6>Még nincs adat</td></tr>'}</table></div>
+    <h2>Automatikus modellválasztás (hetente)</h2>
+    <p class="note">${cfg ? `Jelenlegi beállítás: GB mélység ${cfg.max_depth}, tanulási ráta ${cfg.learning_rate}, GB súly ${cfg.w_gb}, jellemzők: ${esc(cfg.features)}. ` : ''}A pontszám az átlagos Brier-javulás az alapmodellhez képest 3 időrendi szeleten.</p>
+    <div class="wrap"><table><tr><th>Dátum</th><th>Kipróbált</th><th>Jelenlegi</th><th>Legjobb</th><th>Döntés</th></tr>${tl || '<tr><td colspan=5>Az első hetente futó keresés után töltődik.</td></tr>'}</table></div>
+    <h2>Időrendi teszt (a modell az utolsó 20%-ot nem látta tanuláskor)</h2>
+    <p class="note">A Brier-hiba kisebb = jobb. A „javulás" az egyszerű alapmodellhez (csak a múltbeli átlagarány) képest: ha ≤ 0, a modellnek nincs értéke az adott piacon.</p>
+    <div class="wrap"><table><tr><th>Piac</th><th>Meccs</th><th>Brier</th><th>Alap</th><th>Javulás</th><th>Pontosság</th></tr>${hold || '<tr><td colspan=6>Még nincs adat</td></tr>'}</table></div>
+    <h2>Élő nyomkövetés (meccs előtt rögzített tippek)</h2>
+    <p class="note">Magabiztos tipp: ≥65% (gól-piacok) vagy ≥50% (1X2). Az érdemi következtetéshez legalább pár száz lezárt tipp kell.</p>
+    <div class="wrap"><table><tr><th>Piac</th><th>Lezárt</th><th>Brier</th><th>Pontosság</th><th>Magabiztos tipp</th><th>Találat</th></tr>${live || '<tr><td colspan=6>Még nincs lezárt tipp, az első meccsek után töltődik.</td></tr>'}</table></div>
+    <h2>Kalibráció – Over 2.5 (teszthalmaz)</h2>
+    <p class="note">Ha a modell 60%-ot mond, a meccsek ~60%-ában kell Over 2.5-nek lennie.</p>
+    <div class="wrap"><table><tr><th>Tippelt</th><th>Tényleges</th><th>Meccs</th></tr>${cal}</table></div>
+    <h2>Legutóbbi lezárt tippek</h2>
+    <div class="wrap"><table><tr><th>Meccs</th><th>Eredmény</th><th>Over 2.5</th><th>BTTS</th><th>1X2 tipp</th></tr>${settled || '<tr><td colspan=5>Még nincs.</td></tr>'}</table></div>
+    <h2>Tanulási előzmények</h2>
+    <p class="note">Minden futás újratanul az új eredményekből. A javulás az alapmodellhez mért Brier-javulás.</p>
+    <div class="wrap"><table><tr><th>Futás</th><th>Tanító meccs</th><th>Over 2.5</th><th>1X2</th></tr>${hist}</table></div>`;
+}
+
+function setup() {
+  const gen = new Date(D.generated_at);
+  $('#sub').textContent = `Frissítve: ${gen.toLocaleString('hu-HU')} · ${D.n_train ?? 0} meccsből tanult · ${D.upcoming.length} közelgő meccs (${D.odds?.with_odds ?? 0} oddsszal)`;
+  if (D.demo) $('#banner').innerHTML = '<div class="banner">DEMÓ ADAT – szintetikus meccsek, az első éles futás után lecserélődik.</div>';
+  $('#f-league').innerHTML = '<option value="">Minden liga</option>' + D.leagues.map(l => `<option>${esc(l)}</option>`).join('');
+  const days = [...new Set(D.upcoming.map(g => dayKey(g.ts)))];
+  $('#f-day').innerHTML = '<option value="">Minden nap</option>' + days.map(d => `<option>${esc(d)}</option>`).join('');
+  $('#f-sort').innerHTML = '<option value="time">Rendezés: idő</option>' +
+    Object.entries(D.markets).map(([k, v]) => `<option value="${k}" ${k === 'over25' ? 'selected' : ''}>Rendezés: ${esc(v)}</option>`).join('');
+  ['#f-league', '#f-day', '#f-sort'].forEach(s => $(s).addEventListener('change', renderMatches));
+  $('#t-matches').onclick = () => tab('matches');
+  $('#t-perf').onclick = () => tab('perf');
+  renderMatches(); renderPerf();
+}
+function tab(t) {
+  $('#matches').hidden = t !== 'matches'; $('#perf').hidden = t !== 'perf';
+  $('#t-matches').classList.toggle('on', t === 'matches'); $('#t-perf').classList.toggle('on', t === 'perf');
+}
+
+fetch('data/predictions.json', {cache: 'no-store'}).then(r => r.json()).then(d => { D = d; setup(); })
+  .catch(e => { $('#sub').textContent = 'Nem sikerült betölteni az adatot: ' + e; });
+</script>
+</body>
+</html>

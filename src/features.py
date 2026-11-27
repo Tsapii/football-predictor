@@ -1,0 +1,110 @@
+"""Jellemzők (feature-ök) számítása időrendben, adatszivárgás nélkül.
+
+Minden meccs jellemzőit csak a meccs előtti állapotból számoljuk: csapatforma, tabella
+(a meccsekből újraépítve), Elo, játékosértékelés-forma, pihenőnap.
+"""
+from collections import defaultdict, deque
+
+import numpy as np
+import pandas as pd
+
+from .config import FINISHED
+
+ELO_START, ELO_K, ELO_HOME = 1500.0, 20.0, 60.0
+
+SIDE_KEYS = ["n", "gf5", "ga5", "gf10", "ga10", "ov25_10", "btts10", "ppg5", "vgf5", "vga5",
+             "rest", "rating5", "elo", "pos", "ppg_t", "gdpg_t", "played_t"]
+SHARED_KEYS = ["elo_diff", "pos_diff", "exp_goals", "lg_goals", "is_cup"]
+FEATURE_COLS = [f"{s}_{k}" for s in ("h", "a") for k in SIDE_KEYS] + SHARED_KEYS
+
+
+def _mean(vals):
+    return float(np.mean(vals)) if len(vals) else np.nan
+
+
+def build_features(fx: pd.DataFrame, ratings: dict, cup_ids: set) -> pd.DataFrame:
+    fx = fx.sort_values(["ts", "id"]).reset_index(drop=True)
+    hist = defaultdict(lambda: deque(maxlen=10))  # (gf, ga, pont, ts, hazai?)
+    rhist = defaultdict(lambda: deque(maxlen=5))  # utolsó 5 játékosértékelés-átlag
+    last_ts = {}
+    elo = defaultdict(lambda: ELO_START)
+    table = defaultdict(dict)  # (liga, szezon) -> csapat -> [lejátszott, pont, lőtt, kapott]
+    lg = defaultdict(lambda: [0, 0])  # (liga, szezon) -> [gólok, meccsek]
+    rows = []
+
+    for r in fx.itertuples(index=False):
+        key = (r.league_id, r.season)
+        tb = table[key]
+        ranking = sorted(tb.items(), key=lambda kv: (-kv[1][1], -(kv[1][2] - kv[1][3]), -kv[1][2]))
+        pos_map = {t: i + 1 for i, (t, _) in enumerate(ranking)}
+        f = {"id": r.id}
+
+        for side, team, is_home in (("h", r.home_id, True), ("a", r.away_id, False)):
+            h = list(hist[team])
+            l5, l10 = h[-5:], h
+            ven = [x for x in h if x[4] == is_home][-5:]
+            f[f"{side}_n"] = len(h)
+            f[f"{side}_gf5"] = _mean([x[0] for x in l5])
+            f[f"{side}_ga5"] = _mean([x[1] for x in l5])
+            f[f"{side}_gf10"] = _mean([x[0] for x in l10])
+            f[f"{side}_ga10"] = _mean([x[1] for x in l10])
+            f[f"{side}_ov25_10"] = _mean([float(x[0] + x[1] > 2.5) for x in l10])
+            f[f"{side}_btts10"] = _mean([float(x[0] > 0 and x[1] > 0) for x in l10])
+            f[f"{side}_ppg5"] = _mean([x[2] for x in l5])
+            f[f"{side}_vgf5"] = _mean([x[0] for x in ven])
+            f[f"{side}_vga5"] = _mean([x[1] for x in ven])
+            f[f"{side}_rest"] = min((r.ts - last_ts[team]) / 86400.0, 21.0) if team in last_ts else np.nan
+            f[f"{side}_rating5"] = _mean(list(rhist[team]))
+            f[f"{side}_elo"] = elo[team]
+            f[f"{side}_pos"] = pos_map.get(team, np.nan)
+            t = tb.get(team)
+            if t and t[0] > 0:
+                f[f"{side}_ppg_t"] = t[1] / t[0]
+                f[f"{side}_gdpg_t"] = (t[2] - t[3]) / t[0]
+                f[f"{side}_played_t"] = t[0]
+            else:
+                f[f"{side}_ppg_t"] = f[f"{side}_gdpg_t"] = np.nan
+                f[f"{side}_played_t"] = 0
+
+        f["elo_diff"] = f["h_elo"] + ELO_HOME - f["a_elo"]
+        f["pos_diff"] = f["h_pos"] - f["a_pos"]
+        f["exp_goals"] = np.nanmean([f["h_gf10"], f["a_ga10"]]) + np.nanmean([f["a_gf10"], f["h_ga10"]]) \
+            if not (np.isnan(f["h_gf10"]) or np.isnan(f["a_gf10"])) else np.nan
+        goals, n = lg[key]
+        f["lg_goals"] = goals / n if n >= 5 else np.nan
+        f["is_cup"] = int(r.league_id in cup_ids)
+        rows.append(f)
+
+        # --- állapot frissítése (csak lezárt meccs után) ---
+        if r.status in FINISHED and pd.notna(r.hg) and pd.notna(r.ag):
+            hg, ag = int(r.hg), int(r.ag)
+            hp = 3 if hg > ag else 1 if hg == ag else 0
+            ap = 3 if ag > hg else 1 if hg == ag else 0
+            hist[r.home_id].append((hg, ag, hp, r.ts, True))
+            hist[r.away_id].append((ag, hg, ap, r.ts, False))
+            last_ts[r.home_id] = last_ts[r.away_id] = r.ts
+            exp_h = 1 / (1 + 10 ** (-(elo[r.home_id] + ELO_HOME - elo[r.away_id]) / 400))
+            score = 1.0 if hg > ag else 0.5 if hg == ag else 0.0
+            delta = ELO_K * (np.log(abs(hg - ag) + 1) + 1) * (score - exp_h)
+            elo[r.home_id] += delta
+            elo[r.away_id] -= delta
+            for team, gf, ga, pts in ((r.home_id, hg, ag, hp), (r.away_id, ag, hg, ap)):
+                e = tb.setdefault(team, [0, 0, 0, 0])
+                e[0] += 1; e[1] += pts; e[2] += gf; e[3] += ga
+            lg[key][0] += hg + ag
+            lg[key][1] += 1
+            for team in (r.home_id, r.away_id):
+                rt = ratings.get((r.id, team))
+                if rt is not None:
+                    rhist[team].append(rt)
+
+    out = fx.merge(pd.DataFrame(rows), on="id")
+    fin = out["status"].isin(FINISHED) & out["hg"].notna() & out["ag"].notna()
+    tot = out["hg"] + out["ag"]
+    out["over15"] = np.where(fin, (tot > 1.5).astype(float), np.nan)
+    out["over25"] = np.where(fin, (tot > 2.5).astype(float), np.nan)
+    out["over35"] = np.where(fin, (tot > 3.5).astype(float), np.nan)
+    out["btts"] = np.where(fin, ((out["hg"] > 0) & (out["ag"] > 0)).astype(float), np.nan)
+    out["result"] = np.where(fin, np.where(out["hg"] > out["ag"], 0, np.where(out["hg"] == out["ag"], 1, 2)), np.nan)
+    out["finished"] = fin
+    return out

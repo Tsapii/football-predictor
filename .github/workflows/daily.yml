@@ -45,6 +45,7 @@ jobs:
           API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
 
       - name: Save database to data branch
+        if: ${{ !cancelled() && hashFiles('data/football.db') != '' }}  # hiba esetén is mentjük az addigi adatot
         run: |
           git config user.name "football-bot"
           git config user.email "football-bot@users.noreply.github.com"

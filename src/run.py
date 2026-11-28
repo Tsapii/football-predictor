@@ -51,7 +51,11 @@ def main():
             log(f"Meccsek letöltése ({seasons[0]}–{season})...")
             update_fixtures(api, con, seasons, season, log)
             log("Játékosértékelések...")
-            update_player_ratings(api, con, args.player_budget, log)
+            try:
+                update_player_ratings(api, con, args.player_budget, log)
+            except Exception as e:  # nem kritikus: a tanítás a meglévő adattal folytatódik
+                con.commit()
+                log(f"FIGYELEM: a játékosértékelések letöltése megszakadt: {e}")
 
     fx = db.fixtures_df(con)
     log(f"Adatbázis: {len(fx)} meccs, ebből lezárt: {int(fx['hg'].notna().sum())}")

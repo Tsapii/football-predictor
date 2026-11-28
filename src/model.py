@@ -5,6 +5,7 @@ lezárt meccsből újratanul, előtte egy időrendi tesztkészleten (utolsó 20%
 """
 import numpy as np
 import pandas as pd
+from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
@@ -38,7 +39,15 @@ class Blend:
 
     def fit(self, X, y):
         c = self.cfg
+        # Az olyan oszlopokat, amelyekben a tanítóadatban nincs legalább 2 különböző érték (pl. még
+        # le nem töltött játékosértékelések -> csupa NaN), eldobjuk: a boosting hibára futna rájuk.
+        self.cols = [k for k in X.columns if X[k].nunique(dropna=True) >= 2]
         self.gb = self.lr = None
+        if not self.cols:
+            self.lr = DummyClassifier(strategy="prior").fit(np.zeros((len(X), 1)), y)
+            self.classes_ = self.lr.classes_
+            return self
+        X = X[self.cols]
         if self.w > 0:
             self.gb = HistGradientBoostingClassifier(
                 max_depth=c["max_depth"], learning_rate=c["learning_rate"], max_iter=c["max_iter"],
@@ -50,6 +59,9 @@ class Blend:
         return self
 
     def predict_proba(self, X):
+        if not self.cols:
+            return self.lr.predict_proba(np.zeros((len(X), 1)))
+        X = X[self.cols]
         if self.gb is None:
             return self.lr.predict_proba(X)
         if self.lr is None:

@@ -53,17 +53,25 @@ def update_player_ratings(api, con, budget: int, log=print):
             break
         resp = api.get("fixtures/players", fixture=fid)
         for entry in resp:
+            team_id = entry["team"]["id"]
             num = den = 0.0
             for p in entry.get("players", []):
-                games = (p.get("statistics") or [{}])[0].get("games") or {}
+                st = (p.get("statistics") or [{}])[0]
+                games, goals = st.get("games") or {}, st.get("goals") or {}
                 rating, minutes = games.get("rating"), games.get("minutes") or 0
+                if minutes > 0:
+                    con.execute(
+                        "INSERT OR REPLACE INTO player_matches(fixture_id, team_id, player_id, minutes, rating, goals, assists) "
+                        "VALUES(?,?,?,?,?,?,?)",
+                        (fid, team_id, p["player"]["id"], minutes, float(rating) if rating is not None else None,
+                         goals.get("total") or 0, goals.get("assists") or 0))
                 if rating is None or minutes <= 0:
                     continue
                 num += float(rating) * minutes
                 den += minutes
             if den > 0:
                 con.execute("INSERT OR REPLACE INTO team_ratings(fixture_id, team_id, avg_rating) VALUES(?,?,?)",
-                            (fid, entry["team"]["id"], num / den))
+                            (fid, team_id, num / den))
         con.execute("INSERT OR REPLACE INTO players_done(fixture_id) VALUES(?)", (fid,))
         done += 1
         if done % 100 == 0:
@@ -74,6 +82,28 @@ def update_player_ratings(api, con, budget: int, log=print):
         "SELECT COUNT(*) FROM fixtures WHERE status IN ('FT','AET','PEN') "
         "AND id NOT IN (SELECT fixture_id FROM players_done)").fetchone()[0]
     log(f"  játékos-értékelések: {done} meccs most, még hátra: {remaining}")
+
+
+def update_injuries(api, con, now_ts: int, days: int, log=print):
+    """Közelgő meccsenként 1 kérés: ki hiányzik (sérült/eltiltott). Minden futáskor frissítjük."""
+    ids = [r[0] for r in con.execute(
+        "SELECT id FROM fixtures WHERE status = 'NS' AND ts > ? AND ts <= ? ORDER BY ts",
+        (now_ts, now_ts + days * 86400))]
+    n_players = 0
+    for fid in ids:
+        resp = api.get("injuries", fixture=fid)
+        con.execute("DELETE FROM injuries WHERE fixture_id = ?", (fid,))
+        for x in resp:
+            player, team = x.get("player") or {}, x.get("team") or {}
+            if player.get("id") and team.get("id"):
+                con.execute("INSERT OR REPLACE INTO injuries(fixture_id, team_id, player_id, name, reason) VALUES(?,?,?,?,?)",
+                            (fid, team["id"], player["id"], player.get("name") or "", player.get("reason") or player.get("type") or ""))
+                n_players += 1
+        con.execute("INSERT OR REPLACE INTO injuries(fixture_id, team_id, player_id, name, reason) VALUES(?,?,?,?,?)",
+                    (fid, 0, 0, "", "checked"))  # jelző: a lekérdezés megtörtént
+        time.sleep(0.2)
+    con.commit()
+    log(f"  sérültek: {len(ids)} meccs, {n_players} hiányzó játékos")
 
 
 def check_leagues(api, log=print):

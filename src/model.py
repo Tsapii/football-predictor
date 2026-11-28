@@ -27,6 +27,8 @@ def cols_for(cfg: dict) -> list[str]:
     cols, f = list(FEATURE_COLS), cfg.get("features", "all")
     if f == "no_rating":
         cols = [c for c in cols if "rating" not in c]
+    elif f == "no_squad":
+        cols = [c for c in cols if "miss_" not in c]
     elif f == "no_table":
         cols = [c for c in cols if not any(k in c for k in ("_pos", "_ppg_t", "_gdpg_t", "_played_t", "pos_diff"))]
     return cols

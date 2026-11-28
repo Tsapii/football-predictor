@@ -10,10 +10,10 @@ from datetime import datetime, timezone
 from . import db, demo, export, odds, stack, tuning
 from .api import ApiFootball
 from .config import (API_KEY, CUP_IDS, DATA_DIR, DB_PATH, EXPORT_DIR, HISTORY_SEASONS, ODDS_BOOKMAKER,
-                     PLAYER_BUDGET, current_season)
+                     PLAYER_BUDGET, UPCOMING_DAYS, current_season)
 from .features import build_features
 from .model import train_and_predict
-from .update import check_leagues, update_fixtures, update_player_ratings
+from .update import check_leagues, update_fixtures, update_injuries, update_player_ratings
 
 
 def log(msg):
@@ -56,10 +56,16 @@ def main():
             except Exception as e:  # nem kritikus: a tanítás a meglévő adattal folytatódik
                 con.commit()
                 log(f"FIGYELEM: a játékosértékelések letöltése megszakadt: {e}")
+            log("Sérültek...")
+            try:
+                update_injuries(api, con, int(now.timestamp()), UPCOMING_DAYS, log)
+            except Exception as e:  # nem kritikus: sérültadat nélkül a hiányzó-jellemzők hiányoznak
+                con.commit()
+                log(f"FIGYELEM: a sérültek letöltése megszakadt: {e}")
 
     fx = db.fixtures_df(con)
     log(f"Adatbázis: {len(fx)} meccs, ebből lezárt: {int(fx['hg'].notna().sum())}")
-    df = build_features(fx, db.ratings_map(con), CUP_IDS)
+    df = build_features(fx, db.ratings_map(con), CUP_IDS, db.players_map(con), db.injuries_map(con))
 
     log("Modellválasztás...")
     cfg = tuning.maybe_tune(con, df, now, force=args.force_tune, log=log)

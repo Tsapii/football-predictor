@@ -98,6 +98,8 @@ function matchCard(g, sortKey) {
       <div>Over 2.5 az utolsó 10-ben: ${fmt(c.home_ov25 * 100, 0)}% vs ${fmt(c.away_ov25 * 100, 0)}%</div>
       <div>Játékos-forma (átl. értékelés): ${fmt(c.home_rating, 2)} vs ${fmt(c.away_rating, 2)}</div>
       <div>Várható gólok (forma alapján): ${fmt(c.exp_goals, 2)}</div>
+      <div>Hiányzó kulcsjátékosok: ${c.home_miss_n == null ? '–' : fmt(c.home_miss_n, 0)} vs ${c.away_miss_n == null ? '–' : fmt(c.away_miss_n, 0)}${c.home_miss_ga || c.away_miss_ga ? ` (kiesett gól+gólpassz/meccs: ${fmt(c.home_miss_ga, 2)} vs ${fmt(c.away_miss_ga, 2)})` : ''}</div>
+      ${g.missing && (g.missing.home.length || g.missing.away.length) ? `<div>Sérültek/eltiltottak – ${esc(g.home)}: ${g.missing.home.map(esc).join(', ') || '–'}<br>${esc(g.away)}: ${g.missing.away.map(esc).join(', ') || '–'}</div>` : ''}
     </details></div>`;
 }
 

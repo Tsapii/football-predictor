@@ -33,7 +33,7 @@ def current_season(now: datetime | None = None) -> int:
 
 
 # Hány lezárt szezont töltsünk le a jelenlegi mellé (több adat = jobb modell, több API-kérés egyszer)
-HISTORY_SEASONS = int(os.environ.get("HISTORY_SEASONS", "2"))
+HISTORY_SEASONS = int(os.environ.get("HISTORY_SEASONS", "4"))
 
 # Napi/futásonkénti keret a meccsenkénti játékosértékelés-lekérésre (1 kérés / meccs).
 # A backfill több futás alatt fokozatosan fejeződik be, a legfrissebb meccsekkel kezdve.

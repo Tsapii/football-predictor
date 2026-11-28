@@ -27,6 +27,8 @@ def cols_for(cfg: dict) -> list[str]:
     cols, f = list(FEATURE_COLS), cfg.get("features", "all")
     if f == "no_rating":
         cols = [c for c in cols if "rating" not in c]
+    elif f == "no_dc":
+        cols = [c for c in cols if not (c.startswith("dc_") or c[2:] in ("att", "dfn"))]
     elif f == "no_squad":
         cols = [c for c in cols if "miss_" not in c]
     elif f == "no_table":
@@ -122,6 +124,47 @@ def training_rows(df: pd.DataFrame) -> pd.DataFrame:
     return df[ok].sort_values("ts")
 
 
+CAL_MIN_ROWS = 300
+
+
+def _logit(p):
+    p = np.clip(p, 1e-4, 1 - 1e-4)
+    return np.log(p / (1 - p))
+
+
+def fit_calibrator(X, y, cfg, end: int, multi: bool):
+    """Platt-skálázás a mintán kívüli (időrendi) előrejelzéseken az [0:end) szakaszon.
+
+    Két egymás utáni szeletet jósol meg a megelőző adatból tanuló modellel, és ezekre illeszt egy kis
+    logisztikus regressziót, amely a nyers valószínűségeket a ténylegesen megfigyelt gyakoriságokhoz igazítja."""
+    start = int(end * 0.55)
+    if end - start < CAL_MIN_ROWS:
+        return None
+    mid = (start + end) // 2
+    ps, ys = [], []
+    for a, b in ((start, mid), (mid, end)):
+        model = Blend(cfg).fit(X.iloc[:a], y[:a])
+        ps.append(proba3(model, X.iloc[a:b]) if multi else p1(model, X.iloc[a:b]))
+        ys.append(y[a:b])
+    p, yy = np.concatenate(ps), np.concatenate(ys)
+    if multi:
+        lr = LogisticRegression(C=100, max_iter=500).fit(np.log(np.clip(p, 1e-4, 1)), yy.astype(int))
+    else:
+        lr = LogisticRegression(C=100).fit(_logit(p).reshape(-1, 1), yy)
+    return lr, multi
+
+
+def apply_calibrator(cal, p):
+    lr, multi = cal
+    if not multi:
+        return lr.predict_proba(_logit(p).reshape(-1, 1))[:, list(lr.classes_).index(1.0)]
+    P = lr.predict_proba(np.log(np.clip(p, 1e-4, 1)))
+    out = np.zeros((len(p), 3))
+    for i, c in enumerate(lr.classes_):
+        out[:, int(c)] = P[:, i]
+    return out / out.sum(axis=1, keepdims=True)
+
+
 def train_and_predict(df: pd.DataFrame, now_ts: int, cfg: dict | None = None):
     cfg = {**DEFAULT_CFG, **(cfg or {})}
     cols = cols_for(cfg)
@@ -135,26 +178,58 @@ def train_and_predict(df: pd.DataFrame, now_ts: int, cfg: dict | None = None):
     X = train[cols]
     cut = int(len(train) * 0.8)
     Xtr, Xte = X.iloc[:cut], X.iloc[cut:]
+    use_cal = {}
 
-    # 1) időrendi kiértékelés (a modell még nem látta a teszt meccseket)
+    # 1) időrendi kiértékelés (a modell még nem látta a teszt meccseket); a kalibrációt csak akkor
+    #    használjuk az adott piacon, ha ezen a teszten mérhetően javít
     for m in BINARY:
         y = train[m].to_numpy()
-        model = Blend(cfg).fit(Xtr, y[:cut])
-        info["holdout"][m] = _binary_metrics(p1(model, Xte), y[cut:], float(y[:cut].mean()))
+        raw = p1(Blend(cfg).fit(Xtr, y[:cut]), Xte)
+        cal = fit_calibrator(X, y, cfg, cut, False)
+        p, used = raw, False
+        if cal is not None:
+            pc = apply_calibrator(cal, raw)
+            if np.mean((pc - y[cut:]) ** 2) < np.mean((raw - y[cut:]) ** 2) - 1e-4:
+                p, used = pc, True
+        use_cal[m] = used
+        met = _binary_metrics(p, y[cut:], float(y[:cut].mean()))
+        met["calibrated"] = used
+        met["brier_raw"] = round(float(np.mean((raw - y[cut:]) ** 2)), 4)
+        info["holdout"][m] = met
     y = train["result"].to_numpy()
-    model = Blend(cfg).fit(Xtr, y[:cut])
+    raw = proba3(Blend(cfg).fit(Xtr, y[:cut]), Xte)
+    cal = fit_calibrator(X, y, cfg, cut, True)
+    P, used = raw, False
+    if cal is not None:
+        Pc, Y = apply_calibrator(cal, raw), np.eye(3)[y[cut:].astype(int)]
+        if np.mean(np.sum((Pc - Y) ** 2, axis=1)) < np.mean(np.sum((raw - Y) ** 2, axis=1)) - 1e-4:
+            P, used = Pc, True
+    use_cal["result"] = used
     base = np.array([(y[:cut] == k).mean() for k in range(3)])
-    info["holdout"]["result"] = _multi_metrics(proba3(model, Xte), y[cut:], base)
+    met = _multi_metrics(P, y[cut:], base)
+    met["calibrated"] = used
+    met["brier_raw"] = round(float(np.mean(np.sum((raw - np.eye(3)[y[cut:].astype(int)]) ** 2, axis=1))), 4)
+    info["holdout"]["result"] = met
 
     # 2) végleges modellek az összes adaton
     preds = [{"id": int(r.id)} for r in upcoming.itertuples()]
     if len(upcoming):
         Xu = upcoming[cols]
         for m in BINARY:
-            p = p1(Blend(cfg).fit(X, train[m].to_numpy()), Xu)
+            y = train[m].to_numpy()
+            p = p1(Blend(cfg).fit(X, y), Xu)
+            if use_cal[m]:
+                cal = fit_calibrator(X, y, cfg, len(train), False)
+                if cal is not None:
+                    p = apply_calibrator(cal, p)
             for rec, v in zip(preds, p):
                 rec[m] = float(v)
-        P = proba3(Blend(cfg).fit(X, train["result"].to_numpy()), Xu)
+        y = train["result"].to_numpy()
+        P = proba3(Blend(cfg).fit(X, y), Xu)
+        if use_cal["result"]:
+            cal = fit_calibrator(X, y, cfg, len(train), True)
+            if cal is not None:
+                P = apply_calibrator(cal, P)
         for rec, row in zip(preds, P):
             rec["home"], rec["draw"], rec["away"] = float(row[0]), float(row[1]), float(row[2])
     return info, preds

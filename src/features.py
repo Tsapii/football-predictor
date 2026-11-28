@@ -7,6 +7,7 @@ Kulcsjátékos: aki a csapat utolsó 8 meccsének legalább felében a pályán 
 nem lépett pályára az adott meccsen (lezárt meccsnél), illetve akit a sérültlista megnevez (közelgő
 meccsnél). A hiányzás súlyát az értékelése és a gól+gólpassz termelése adja.
 """
+import math
 from collections import defaultdict, deque
 
 import numpy as np
@@ -17,12 +18,33 @@ from .config import FINISHED
 ELO_START, ELO_K, ELO_HOME = 1500.0, 20.0, 60.0
 
 SIDE_KEYS = ["n", "gf5", "ga5", "gf10", "ga10", "ov25_10", "btts10", "ppg5", "vgf5", "vga5",
-             "rest", "rating5", "elo", "pos", "ppg_t", "gdpg_t", "played_t", "miss_n", "miss_imp", "miss_ga"]
-SHARED_KEYS = ["elo_diff", "pos_diff", "exp_goals", "lg_goals", "is_cup"]
+             "rest", "rating5", "elo", "pos", "ppg_t", "gdpg_t", "played_t", "miss_n", "miss_imp", "miss_ga", "att", "dfn"]
+SHARED_KEYS = ["elo_diff", "pos_diff", "exp_goals", "lg_goals", "is_cup", "dc_lam_h", "dc_lam_a",
+               "dc_over15", "dc_over25", "dc_over35", "dc_btts", "dc_home", "dc_draw", "dc_away"]
 FEATURE_COLS = [f"{s}_{k}" for s in ("h", "a") for k in SIDE_KEYS] + SHARED_KEYS
 
 
 SQUAD_WINDOW, MIN_SQUAD_MATCHES, REGULAR_SHARE = 8, 4, 0.5
+
+# Poisson-erősség: csapatonként támadó (att) és védekezési gyengeség (dfn) log-skálán, meccsről meccsre
+# frissítve a Poisson log-likelihood gradiensével; kis visszahúzással 0 felé (régi meccsek hatása csökken).
+DC_ETA, DC_SHRINK, DC_CLIP = 0.02, 0.003, 1.5
+_FACT = np.array([math.factorial(i) for i in range(13)], dtype=float)
+_K = np.arange(13)
+
+
+def _poisson_probs(lh: float, la: float) -> dict:
+    """Piaci valószínűségek két független Poisson-eloszlású gólszámból."""
+    ph = np.exp(-lh) * lh ** _K / _FACT
+    pa = np.exp(-la) * la ** _K / _FACT
+    grid = np.outer(ph, pa)
+    home, draw, away = np.tril(grid, -1).sum(), np.trace(grid), np.triu(grid, 1).sum()
+    tot = home + draw + away
+    big_l = lh + la
+    cdf = np.exp(-big_l) * np.cumsum(big_l ** _K / _FACT)  # P(összes gól <= k)
+    return {"dc_over15": 1 - cdf[1], "dc_over25": 1 - cdf[2], "dc_over35": 1 - cdf[3],
+            "dc_btts": (1 - np.exp(-lh)) * (1 - np.exp(-la)),
+            "dc_home": home / tot, "dc_draw": draw / tot, "dc_away": away / tot}
 
 
 def _mean(vals):
@@ -63,6 +85,8 @@ def build_features(fx: pd.DataFrame, ratings: dict, cup_ids: set, players: dict 
                    injuries: tuple | None = None) -> pd.DataFrame:
     players = players or {}
     inj, inj_checked = injuries or ({}, set())
+    att, dfn = defaultdict(float), defaultdict(float)
+    glob = [0.0, 0.0, 0]  # hazai gólok, vendég gólok, meccsek (az összes ligában)
     squad = defaultdict(lambda: deque(maxlen=SQUAD_WINDOW))  # csapat -> utolsó meccsek {játékos: (perc, értékelés, g+a)}
     fx = fx.sort_values(["ts", "id"]).reset_index(drop=True)
     hist = defaultdict(lambda: deque(maxlen=10))  # (gf, ga, pont, ts, hazai?)
@@ -122,6 +146,15 @@ def build_features(fx: pd.DataFrame, ratings: dict, cup_ids: set, players: dict 
         goals, n = lg[key]
         f["lg_goals"] = goals / n if n >= 5 else np.nan
         f["is_cup"] = int(r.league_id in cup_ids)
+
+        # Poisson-erősség: várható gólok és az ebből számolt piaci valószínűségek
+        base = goals / (2 * n) if n >= 5 else (sum(glob[:2]) / (2 * glob[2]) if glob[2] >= 20 else 1.35)
+        hfa = float(np.sqrt((glob[0] + 10) / (glob[1] + 10))) if glob[2] >= 20 else 1.12
+        lam_h = float(np.clip(base * hfa * np.exp(att[r.home_id] + dfn[r.away_id]), 0.1, 5.0))
+        lam_a = float(np.clip(base / hfa * np.exp(att[r.away_id] + dfn[r.home_id]), 0.1, 5.0))
+        f["h_att"], f["h_dfn"], f["a_att"], f["a_dfn"] = att[r.home_id], dfn[r.home_id], att[r.away_id], dfn[r.away_id]
+        f["dc_lam_h"], f["dc_lam_a"] = lam_h, lam_a
+        f.update(_poisson_probs(lam_h, lam_a))
         rows.append(f)
 
         # --- állapot frissítése (csak lezárt meccs után) ---
@@ -142,6 +175,11 @@ def build_features(fx: pd.DataFrame, ratings: dict, cup_ids: set, players: dict 
                 e[0] += 1; e[1] += pts; e[2] += gf; e[3] += ga
             lg[key][0] += hg + ag
             lg[key][1] += 1
+            glob[0] += hg; glob[1] += ag; glob[2] += 1
+            for team_a, team_d, scored, lam in ((r.home_id, r.away_id, hg, lam_h), (r.away_id, r.home_id, ag, lam_a)):
+                err = scored - lam
+                att[team_a] = float(np.clip(att[team_a] * (1 - DC_SHRINK) + DC_ETA * err, -DC_CLIP, DC_CLIP))
+                dfn[team_d] = float(np.clip(dfn[team_d] * (1 - DC_SHRINK) + DC_ETA * err, -DC_CLIP, DC_CLIP))
             for team in (r.home_id, r.away_id):
                 rt = ratings.get((r.id, team))
                 if rt is not None:

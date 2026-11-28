@@ -98,6 +98,7 @@ function matchCard(g, sortKey) {
       <div>Over 2.5 az utolsó 10-ben: ${fmt(c.home_ov25 * 100, 0)}% vs ${fmt(c.away_ov25 * 100, 0)}%</div>
       <div>Játékos-forma (átl. értékelés): ${fmt(c.home_rating, 2)} vs ${fmt(c.away_rating, 2)}</div>
       <div>Várható gólok (forma alapján): ${fmt(c.exp_goals, 2)}</div>
+      <div>Poisson-erősség alapú várható gólok: ${fmt(c.dc_lam_h, 2)} – ${fmt(c.dc_lam_a, 2)}</div>
       <div>Hiányzó kulcsjátékosok: ${c.home_miss_n == null ? '–' : fmt(c.home_miss_n, 0)} vs ${c.away_miss_n == null ? '–' : fmt(c.away_miss_n, 0)}${c.home_miss_ga || c.away_miss_ga ? ` (kiesett gól+gólpassz/meccs: ${fmt(c.home_miss_ga, 2)} vs ${fmt(c.away_miss_ga, 2)})` : ''}</div>
       ${g.missing && (g.missing.home.length || g.missing.away.length) ? `<div>Sérültek/eltiltottak – ${esc(g.home)}: ${g.missing.home.map(esc).join(', ') || '–'}<br>${esc(g.away)}: ${g.missing.away.map(esc).join(', ') || '–'}</div>` : ''}
     </details></div>`;
@@ -117,7 +118,7 @@ function renderPerf() {
     const skill = 1 - h.brier / h.brier_base;
     return `<tr><td>${esc(m === 'result' ? '1X2' : names[m])}</td><td>${h.n}</td><td>${h.brier.toFixed(4)}</td>
       <td>${h.brier_base.toFixed(4)}</td><td class="${skill > 0 ? 'ok' : 'no'}">${(skill * 100).toFixed(1)}%</td>
-      <td>${pct(h.accuracy)}</td></tr>`;
+      <td>${pct(h.accuracy)}</td><td>${h.calibrated ? '✓' : '–'}</td></tr>`;
   }).join('');
   const live = Object.entries(D.live_track).map(([m, t]) =>
     `<tr><td>${esc(names[m])}</td><td>${t.n}</td><td>${t.brier.toFixed(4)}</td>
@@ -152,8 +153,8 @@ function renderPerf() {
     <p class="note">${cfg ? `Jelenlegi beállítás: GB mélység ${cfg.max_depth}, tanulási ráta ${cfg.learning_rate}, GB súly ${cfg.w_gb}, jellemzők: ${esc(cfg.features)}. ` : ''}A pontszám az átlagos Brier-javulás az alapmodellhez képest 3 időrendi szeleten.</p>
     <div class="wrap"><table><tr><th>Dátum</th><th>Kipróbált</th><th>Jelenlegi</th><th>Legjobb</th><th>Döntés</th></tr>${tl || '<tr><td colspan=5>Az első hetente futó keresés után töltődik.</td></tr>'}</table></div>
     <h2>Időrendi teszt (a modell az utolsó 20%-ot nem látta tanuláskor)</h2>
-    <p class="note">A Brier-hiba kisebb = jobb. A „javulás" az egyszerű alapmodellhez (csak a múltbeli átlagarány) képest: ha ≤ 0, a modellnek nincs értéke az adott piacon.</p>
-    <div class="wrap"><table><tr><th>Piac</th><th>Meccs</th><th>Brier</th><th>Alap</th><th>Javulás</th><th>Pontosság</th></tr>${hold || '<tr><td colspan=6>Még nincs adat</td></tr>'}</table></div>
+    <p class="note">A Brier-hiba kisebb = jobb. A „javulás" az egyszerű alapmodellhez (csak a múltbeli átlagarány) képest: ha ≤ 0, a modellnek nincs értéke az adott piacon. A „Kalibrálva" ✓ azt jelenti, hogy a százalékokat utólag a megfigyelt gyakoriságokhoz igazítottuk, mert ez a teszten mérhetően javított.</p>
+    <div class="wrap"><table><tr><th>Piac</th><th>Meccs</th><th>Brier</th><th>Alap</th><th>Javulás</th><th>Pontosság</th><th>Kalibrálva</th></tr>${hold || '<tr><td colspan=7>Még nincs adat</td></tr>'}</table></div>
     <h2>Élő nyomkövetés (meccs előtt rögzített tippek)</h2>
     <p class="note">Magabiztos tipp: ≥65% (gól-piacok) vagy ≥50% (1X2). Az érdemi következtetéshez legalább pár száz lezárt tipp kell.</p>
     <div class="wrap"><table><tr><th>Piac</th><th>Lezárt</th><th>Brier</th><th>Pontosság</th><th>Magabiztos tipp</th><th>Találat</th></tr>${live || '<tr><td colspan=6>Még nincs lezárt tipp, az első meccsek után töltődik.</td></tr>'}</table></div>

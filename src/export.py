@@ -16,6 +16,7 @@ CTX_KEYS = {
     "a_gf5": "away_gf5", "a_ga5": "away_ga5", "h_ov25_10": "home_ov25", "a_ov25_10": "away_ov25",
     "h_ppg5": "home_ppg5", "a_ppg5": "away_ppg5", "h_elo": "home_elo", "a_elo": "away_elo",
     "h_rating5": "home_rating", "a_rating5": "away_rating", "exp_goals": "exp_goals",
+    "dc_lam_h": "dc_lam_h", "dc_lam_a": "dc_lam_a",
     "h_miss_n": "home_miss_n", "a_miss_n": "away_miss_n", "h_miss_ga": "home_miss_ga", "a_miss_ga": "away_miss_ga",
 }
 MARKETS = list(BINARY) + ["home", "draw", "away"]

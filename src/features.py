@@ -1,7 +1,11 @@
 """Jellemzők (feature-ök) számítása időrendben, adatszivárgás nélkül.
 
 Minden meccs jellemzőit csak a meccs előtti állapotból számoljuk: csapatforma, tabella
-(a meccsekből újraépítve), Elo, játékosértékelés-forma, pihenőnap.
+(a meccsekből újraépítve), Elo, játékosértékelés-forma, pihenőnap, hiányzó kulcsjátékosok.
+
+Kulcsjátékos: aki a csapat utolsó 8 meccsének legalább felében a pályán volt. Hiányzónak számít, aki
+nem lépett pályára az adott meccsen (lezárt meccsnél), illetve akit a sérültlista megnevez (közelgő
+meccsnél). A hiányzás súlyát az értékelése és a gól+gólpassz termelése adja.
 """
 from collections import defaultdict, deque
 
@@ -13,16 +17,53 @@ from .config import FINISHED
 ELO_START, ELO_K, ELO_HOME = 1500.0, 20.0, 60.0
 
 SIDE_KEYS = ["n", "gf5", "ga5", "gf10", "ga10", "ov25_10", "btts10", "ppg5", "vgf5", "vga5",
-             "rest", "rating5", "elo", "pos", "ppg_t", "gdpg_t", "played_t"]
+             "rest", "rating5", "elo", "pos", "ppg_t", "gdpg_t", "played_t", "miss_n", "miss_imp", "miss_ga"]
 SHARED_KEYS = ["elo_diff", "pos_diff", "exp_goals", "lg_goals", "is_cup"]
 FEATURE_COLS = [f"{s}_{k}" for s in ("h", "a") for k in SIDE_KEYS] + SHARED_KEYS
+
+
+SQUAD_WINDOW, MIN_SQUAD_MATCHES, REGULAR_SHARE = 8, 4, 0.5
 
 
 def _mean(vals):
     return float(np.mean(vals)) if len(vals) else np.nan
 
 
-def build_features(fx: pd.DataFrame, ratings: dict, cup_ids: set) -> pd.DataFrame:
+def _regulars(dq) -> dict | None:
+    """Rendszeres játékosok az utolsó meccsek alapján: {id: (súly, gól+gólpassz meccsenként)}."""
+    n = len(dq)
+    if n < MIN_SQUAD_MATCHES:
+        return None
+    agg: dict = {}
+    for match in dq:
+        for pid, (mins, rating, ga) in match.items():
+            a = agg.setdefault(pid, [0.0, 0.0, 0.0, 0.0])  # perc, értékelés*perc, értékelt perc, g+a
+            a[0] += mins
+            a[3] += ga
+            if rating is not None:
+                a[1] += rating * mins
+                a[2] += mins
+    out = {}
+    for pid, (mins, rsum, rmin, ga) in agg.items():
+        share = mins / (90.0 * n)
+        if share >= REGULAR_SHARE:
+            rating = rsum / rmin if rmin > 0 else 6.5
+            out[pid] = (share * rating / 7.0, ga * 90.0 / mins * share)
+    return out
+
+
+def _missing(regulars: dict | None, absent_ids) -> tuple:
+    if regulars is None or absent_ids is None:
+        return np.nan, np.nan, np.nan
+    miss = [regulars[p] for p in regulars if p in absent_ids]
+    return float(len(miss)), float(sum(m[0] for m in miss)), float(sum(m[1] for m in miss))
+
+
+def build_features(fx: pd.DataFrame, ratings: dict, cup_ids: set, players: dict | None = None,
+                   injuries: tuple | None = None) -> pd.DataFrame:
+    players = players or {}
+    inj, inj_checked = injuries or ({}, set())
+    squad = defaultdict(lambda: deque(maxlen=SQUAD_WINDOW))  # csapat -> utolsó meccsek {játékos: (perc, értékelés, g+a)}
     fx = fx.sort_values(["ts", "id"]).reset_index(drop=True)
     hist = defaultdict(lambda: deque(maxlen=10))  # (gf, ga, pont, ts, hazai?)
     rhist = defaultdict(lambda: deque(maxlen=5))  # utolsó 5 játékosértékelés-átlag
@@ -56,6 +97,14 @@ def build_features(fx: pd.DataFrame, ratings: dict, cup_ids: set) -> pd.DataFram
             f[f"{side}_rest"] = min((r.ts - last_ts[team]) / 86400.0, 21.0) if team in last_ts else np.nan
             f[f"{side}_rating5"] = _mean(list(rhist[team]))
             f[f"{side}_elo"] = elo[team]
+            regs = _regulars(squad[team])
+            if (r.id, team) in players:  # a meccs tényleges összeállítása ismert
+                absent = set(regs or ()) - {x[0] for x in players[(r.id, team)]}
+            elif r.id in inj_checked:  # közelgő meccs: a sérültlista alapján
+                absent = inj.get((r.id, team), set())
+            else:
+                absent = None
+            f[f"{side}_miss_n"], f[f"{side}_miss_imp"], f[f"{side}_miss_ga"] = _missing(regs, absent)
             f[f"{side}_pos"] = pos_map.get(team, np.nan)
             t = tb.get(team)
             if t and t[0] > 0:
@@ -97,6 +146,8 @@ def build_features(fx: pd.DataFrame, ratings: dict, cup_ids: set) -> pd.DataFram
                 rt = ratings.get((r.id, team))
                 if rt is not None:
                     rhist[team].append(rt)
+                if (r.id, team) in players:
+                    squad[team].append({p: (m, rt_, g + a) for p, m, rt_, g, a in players[(r.id, team)]})
 
     out = fx.merge(pd.DataFrame(rows), on="id")
     fin = out["status"].isin(FINISHED) & out["hg"].notna() & out["ag"].notna()

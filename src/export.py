@@ -16,6 +16,7 @@ CTX_KEYS = {
     "a_gf5": "away_gf5", "a_ga5": "away_ga5", "h_ov25_10": "home_ov25", "a_ov25_10": "away_ov25",
     "h_ppg5": "home_ppg5", "a_ppg5": "away_ppg5", "h_elo": "home_elo", "a_elo": "away_elo",
     "h_rating5": "home_rating", "a_rating5": "away_rating", "exp_goals": "exp_goals",
+    "h_miss_n": "home_miss_n", "a_miss_n": "away_miss_n", "h_miss_ga": "home_miss_ga", "a_miss_ga": "away_miss_ga",
 }
 MARKETS = list(BINARY) + ["home", "draw", "away"]
 
@@ -33,8 +34,15 @@ def store_predictions(con, df: pd.DataFrame, items: list[dict], now_iso: str):
     by_id = df.set_index("id")
     for it in items:
         row = by_id.loc[it["id"]]
+        missing = {"home": [], "away": []}
+        for team_id, name, reason in con.execute(
+                "SELECT team_id, name, reason FROM injuries WHERE fixture_id = ? AND player_id > 0", (it["id"],)):
+            side = "home" if team_id == row["home_id"] else "away" if team_id == row["away_id"] else None
+            if side and len(missing[side]) < 6:
+                missing[side].append(f"{name} ({reason})" if reason else name)
         payload = {"probs": it["probs"], "probs_base": it["probs_base"], "market": it["market"],
-                   "source": it["source"], "ctx": {out: _clean(row[src]) for src, out in CTX_KEYS.items()}}
+                   "source": it["source"], "missing": missing,
+                   "ctx": {out: _clean(row[src]) for src, out in CTX_KEYS.items()}}
         db.save_prediction(con, it["id"], now_iso, payload)
     con.commit()
 
@@ -79,7 +87,7 @@ def export(con, df: pd.DataFrame, items: list[dict], info: dict, demo: bool, exp
             "league": LEAGUES.get(int(row["league_id"]), {}).get("name", str(row["league_id"])),
             "home": row["home_name"], "away": row["away_name"], "round": row["round"],
             "probs": stored["probs"], "probs_base": stored["probs_base"], "market": stored["market"],
-            "source": stored["source"], "ctx": stored["ctx"],
+            "source": stored["source"], "ctx": stored["ctx"], "missing": stored.get("missing"),
         })
 
     q = con.execute(

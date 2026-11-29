@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from . import db
-from .model import BINARY, DEFAULT_CFG, Blend, cols_for, p1, proba3, training_rows
+from .model import CORE_BINARY, DEFAULT_CFG, Blend, cols_for, p1, proba3, training_rows
 
 TUNE_EVERY_DAYS = 7
 N_CANDIDATES = 16
@@ -42,7 +42,7 @@ def evaluate(train: pd.DataFrame, cfg: dict) -> float:
     for a, b in FOLDS:
         ia, ib = int(n * a), int(n * b)
         Xtr, Xte = train[cols].iloc[:ia], train[cols].iloc[ia:ib]
-        for m in BINARY:
+        for m in CORE_BINARY:
             y = train[m].to_numpy()
             p = p1(Blend(cfg).fit(Xtr, y[:ia]), Xte)
             yt = y[ia:ib]

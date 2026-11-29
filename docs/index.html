@@ -18,12 +18,13 @@ main{max-width:1100px;margin:0 auto;padding:8px 16px 40px}
 .tabs button,select{background:var(--card);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:8px 12px;font:inherit;cursor:pointer}
 .tabs button.on{border-color:var(--acc);color:var(--acc);font-weight:600}
 .filters{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+.filters select{flex:1 1 150px;min-width:0;max-width:100%;text-overflow:ellipsis}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(420px,100%),1fr));gap:12px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
 .meta{display:flex;justify-content:space-between;color:var(--mut);font-size:12px;margin-bottom:6px}
 .teams{font-weight:600;font-size:16px;margin-bottom:10px}
 .teams span{color:var(--mut);font-weight:400;padding:0 4px}
-.row{display:grid;grid-template-columns:128px 1fr 118px;align-items:center;gap:8px;margin:5px 0;font-size:13px}
+.row{display:grid;grid-template-columns:180px 1fr 118px;align-items:center;gap:8px;margin:5px 0;font-size:13px}
 .row.focus .lbl{font-weight:700}
 .bar{height:8px;background:var(--bar);border-radius:4px;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--low)}
@@ -41,7 +42,7 @@ h2{font-size:16px;margin:22px 0 4px}
 .ok{color:var(--acc)}.no{color:#f85149}
 .empty{color:var(--mut);padding:30px 0;text-align:center}
 .wrap{overflow-x:auto}
-@media (max-width:420px){.row{grid-template-columns:100px 1fr 80px}}
+@media (max-width:520px){.row{grid-template-columns:130px 1fr 96px}}
 </style>
 </head>
 <body>
@@ -73,7 +74,7 @@ const fmt = (v, d = 1) => v == null ? '–' : Number(v).toFixed(d);
 let D = null;
 
 function level(m, p) {
-  const hi = ['home','draw','away'].includes(m) ? [0.55, 0.42] : [0.70, 0.60];
+  const hi = (D.thresholds && D.thresholds[m]) || [0.70, 0.60];
   return p >= hi[0] ? 'hi' : p >= hi[1] ? 'mid' : '';
 }
 function dayKey(ts) { return new Date(ts * 1000).toLocaleDateString('hu-HU', {weekday:'long', month:'long', day:'numeric'}); }
@@ -156,7 +157,7 @@ function renderPerf() {
     <p class="note">A Brier-hiba kisebb = jobb. A „javulás" az egyszerű alapmodellhez (csak a múltbeli átlagarány) képest: ha ≤ 0, a modellnek nincs értéke az adott piacon. A „Kalibrálva" ✓ azt jelenti, hogy a százalékokat utólag a megfigyelt gyakoriságokhoz igazítottuk, mert ez a teszten mérhetően javított.</p>
     <div class="wrap"><table><tr><th>Piac</th><th>Meccs</th><th>Brier</th><th>Alap</th><th>Javulás</th><th>Pontosság</th><th>Kalibrálva</th></tr>${hold || '<tr><td colspan=7>Még nincs adat</td></tr>'}</table></div>
     <h2>Élő nyomkövetés (meccs előtt rögzített tippek)</h2>
-    <p class="note">Magabiztos tipp: ≥65% (gól-piacok) vagy ≥50% (1X2). Az érdemi következtetéshez legalább pár száz lezárt tipp kell.</p>
+    <p class="note">Magabiztos tipp: Over/BTTS piacoknál ≥65% (vagy ≤35%), a többi piacnál a zöld sávos küszöb (piaconként más). Az érdemi következtetéshez legalább pár száz lezárt tipp kell.</p>
     <div class="wrap"><table><tr><th>Piac</th><th>Lezárt</th><th>Brier</th><th>Pontosság</th><th>Magabiztos tipp</th><th>Találat</th></tr>${live || '<tr><td colspan=6>Még nincs lezárt tipp, az első meccsek után töltődik.</td></tr>'}</table></div>
     <h2>Kalibráció – Over 2.5 (teszthalmaz)</h2>
     <p class="note">Ha a modell 60%-ot mond, a meccsek ~60%-ában kell Over 2.5-nek lennie.</p>

@@ -10,6 +10,7 @@ import json
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 
+from .model import make_coherent
 from .odds import implied
 
 MIN_STACK = 200
@@ -101,7 +102,7 @@ def apply(preds: list[dict], odds_map: dict, models: dict, info: dict) -> list[d
     """Az alapmodell tippjeiből végső tippeket készít, ahol van odds és a módszer ezt indokolja."""
     items = []
     for p in preds:
-        base = {k: p[k] for k in MARKETS if k in p}
+        base = {k: v for k, v in p.items() if k != "id"}
         o = odds_map.get(p["id"])
         mk = implied(o) if o else {}
         final, source = dict(base), {k: "base" for k in base}
@@ -124,7 +125,7 @@ def apply(preds: list[dict], odds_map: dict, models: dict, info: dict) -> list[d
                 P = models["result"].predict_proba(x)[0]
                 for i, k in enumerate(RESULT):
                     final[k], source[k] = float(P[i]), "stack"
-        items.append({"id": p["id"], "probs": {k: round(v, 4) for k, v in final.items()},
-                      "probs_base": {k: round(v, 4) for k, v in base.items()},
+        items.append({"id": p["id"], "probs": {k: round(v, 4) for k, v in make_coherent(final).items()},
+                      "probs_base": {k: round(v, 4) for k, v in make_coherent(base).items()},
                       "market": mk, "source": source})
     return items

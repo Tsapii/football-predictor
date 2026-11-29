@@ -32,6 +32,8 @@ main{max-width:1100px;margin:0 auto;padding:8px 16px 40px}
 .pct{text-align:right;font-variant-numeric:tabular-nums}
 .pct small{color:var(--mut);margin-left:4px}
 details{margin-top:8px;color:var(--mut);font-size:12px}
+details.combo{font-size:13px;color:var(--txt)}
+details.combo summary{color:var(--mut);font-size:12px;margin-bottom:4px}
 details summary{cursor:pointer}
 table{width:100%;border-collapse:collapse;font-size:13px;margin:6px 0 20px}
 th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right}
@@ -80,8 +82,9 @@ function level(m, p) {
 function dayKey(ts) { return new Date(ts * 1000).toLocaleDateString('hu-HU', {weekday:'long', month:'long', day:'numeric'}); }
 function timeOf(ts) { return new Date(ts * 1000).toLocaleTimeString('hu-HU', {hour:'2-digit', minute:'2-digit'}); }
 
+const MAIN = ['over15', 'over25', 'over35', 'btts', 'home', 'draw', 'away'];
 function matchCard(g, sortKey) {
-  const rows = Object.keys(D.markets).map(m => {
+  const row = m => {
     const p = g.probs[m]; if (p == null) return '';
     const mk = g.market && g.market[m];
     const edge = mk != null ? p - mk : null;
@@ -89,10 +92,13 @@ function matchCard(g, sortKey) {
     return `<div class="row ${m === sortKey ? 'focus' : ''}"><span class="lbl">${esc(D.markets[m])}</span>
       <div class="bar"><i class="${level(m, p)}" style="width:${Math.round(p * 100)}%"></i></div>
       <span class="pct" title="${edge != null ? 'eltérés a piactól: ' + (edge * 100).toFixed(1) + ' százalékpont' : 'nincs odds'}">${pct(p)}<small>${sub}</small></span></div>`;
-  }).join('');
+  };
+  const rows = MAIN.map(row).join('');
+  const combo = Object.keys(D.markets).filter(m => !MAIN.includes(m)).map(row).join('');
+  const comboHtml = combo ? `<details class="combo" ${MAIN.includes(sortKey) || sortKey === 'time' ? '' : 'open'}><summary>Kombinált tippek (győzelem + gólszám)</summary>${combo}</details>` : '';
   const c = g.ctx;
   return `<div class="card"><div class="meta"><span>${esc(g.league)}${g.round ? ' · ' + esc(g.round) : ''}</span><span>${timeOf(g.ts)}</span></div>
-    <div class="teams">${esc(g.home)}<span>–</span>${esc(g.away)}</div>${rows}
+    <div class="teams">${esc(g.home)}<span>–</span>${esc(g.away)}</div>${rows}${comboHtml}
     <details><summary>Háttér</summary>
       <div>Tabella: ${fmt(c.home_pos, 0)}. vs ${fmt(c.away_pos, 0)}. · Elo: ${fmt(c.home_elo, 0)} vs ${fmt(c.away_elo, 0)}</div>
       <div>Utolsó 5 (lőtt/kapott): ${fmt(c.home_gf5)}/${fmt(c.home_ga5)} vs ${fmt(c.away_gf5)}/${fmt(c.away_ga5)}</div>

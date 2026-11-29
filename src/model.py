@@ -17,9 +17,13 @@ from .features import FEATURE_COLS
 
 CORE_BINARY = ["over15", "over25", "over35", "btts"]  # a hangolás és az odds-integráció ezekre épül
 BINARY = {"over15": "Over 1.5", "over25": "Over 2.5", "over35": "Over 3.5", "btts": "Mindkét csapat lő gólt",
-          "home_o05": "Hazai csapat gólt szerez (1+)", "home_o15": "Hazai csapat 2+ gólt szerez",
-          "away_o05": "Vendég csapat gólt szerez (1+)", "away_o15": "Vendég csapat 2+ gólt szerez",
-          "btts_home": "Mindkét csapat lő gólt + hazai győzelem", "btts_away": "Mindkét csapat lő gólt + vendég győzelem"}
+          "btts_home": "Mindkét csapat lő gólt + hazai győzelem", "btts_away": "Mindkét csapat lő gólt + vendég győzelem",
+          "home_o15": "Hazai győzelem + Over 1.5", "home_o25": "Hazai győzelem + Over 2.5", "home_o35": "Hazai győzelem + Over 3.5",
+          "away_o15": "Vendég győzelem + Over 1.5", "away_o25": "Vendég győzelem + Over 2.5", "away_o35": "Vendég győzelem + Over 3.5"}
+# Ezeket nem külön modell adja: a győzelem és a megfelelő Over-kombináció különbsége (pl. hazai nyer + Under 2.5 =
+# hazai győzelem - hazai győzelem + Over 2.5), így a tippek garantáltan összhangban vannak.
+DERIVED = {"home_u25": "Hazai győzelem + Under 2.5", "home_u35": "Hazai győzelem + Under 3.5",
+           "away_u25": "Vendég győzelem + Under 2.5", "away_u35": "Vendég győzelem + Under 3.5"}
 MIN_HISTORY = 3
 MIN_TRAIN_ROWS = 300
 
@@ -89,15 +93,20 @@ def make_coherent(p: dict) -> dict:
                     q[k] = min(q[k], q[u])
 
     cap("over25", "over15"); cap("over35", "over25")
-    cap("home_o15", "home_o05"); cap("away_o15", "away_o05")
-    cap("btts", "home_o05", "away_o05")
-    cap("btts_home", "btts", "home"); cap("btts_away", "btts", "away")
+    for side in ("home", "away"):  # a győzelem + gólszám kombinációk egymásba ágyazottak és a győzelemnél nem nagyobbak
+        cap(f"{side}_o15", side, "over15"); cap(f"{side}_o25", side, "over25", f"{side}_o15")
+        cap(f"{side}_o35", side, "over35", f"{side}_o25")
+    cap("btts_home", "btts", "home", "home_o25", "over25"); cap("btts_away", "btts", "away", "away_o25", "over25")
     if all(k in q for k in ("btts_home", "btts_away", "btts")):
         tot = q["btts_home"] + q["btts_away"]
         if tot > q["btts"] and tot > 0:
             f = q["btts"] / tot
             q["btts_home"] *= f
             q["btts_away"] *= f
+    for side in ("home", "away"):  # származtatott piacok: győzelem mínusz a megfelelő Over-kombináció
+        for line in ("25", "35"):
+            if side in q and f"{side}_o{line}" in q:
+                q[f"{side}_u{line}"] = max(q[side] - q[f"{side}_o{line}"], 0.0)
     return q
 
 
@@ -213,7 +222,7 @@ def train_and_predict(df: pd.DataFrame, now_ts: int, cfg: dict | None = None):
     for m in BINARY:
         y = train[m].to_numpy()
         raw = p1(Blend(cfg).fit(Xtr, y[:cut]), Xte)
-        cal = fit_calibrator(X, y, cfg, cut, False)
+        cal = fit_calibrator(X, y, cfg, cut, False) if m in CORE_BINARY else None
         p, used = raw, False
         if cal is not None:
             pc = apply_calibrator(cal, raw)

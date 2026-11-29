@@ -9,7 +9,7 @@ import pandas as pd
 
 from . import db
 from .config import LEAGUES
-from .model import BINARY, CORE_BINARY
+from .model import BINARY, CORE_BINARY, DERIVED
 
 CTX_KEYS = {
     "h_pos": "home_pos", "a_pos": "away_pos", "h_gf5": "home_gf5", "h_ga5": "home_ga5",
@@ -19,12 +19,14 @@ CTX_KEYS = {
     "dc_lam_h": "dc_lam_h", "dc_lam_a": "dc_lam_a",
     "h_miss_n": "home_miss_n", "a_miss_n": "away_miss_n", "h_miss_ga": "home_miss_ga", "a_miss_ga": "away_miss_ga",
 }
-MARKETS = list(BINARY) + ["home", "draw", "away"]
+MARKETS = list(BINARY) + list(DERIVED) + ["home", "draw", "away"]
 # (magas, közepes) küszöb piaconként: a dashboard zöld/sárga sávja és az élő nyomkövetés "magabiztos tippje"
 THRESHOLDS = {**{m: (0.70, 0.60) for m in CORE_BINARY},
               "home": (0.55, 0.42), "draw": (0.55, 0.42), "away": (0.55, 0.42),
-              "home_o05": (0.85, 0.75), "away_o05": (0.80, 0.70), "home_o15": (0.55, 0.45), "away_o15": (0.45, 0.35),
-              "btts_home": (0.40, 0.30), "btts_away": (0.35, 0.25)}
+              "btts_home": (0.40, 0.30), "btts_away": (0.35, 0.25),
+              "home_o15": (0.50, 0.40), "home_o25": (0.40, 0.32), "home_o35": (0.25, 0.18),
+              "away_o15": (0.40, 0.30), "away_o25": (0.30, 0.22), "away_o35": (0.18, 0.12),
+              "home_u25": (0.30, 0.22), "home_u35": (0.50, 0.40), "away_u25": (0.20, 0.14), "away_u35": (0.35, 0.27)}
 
 
 def _clean(v):
@@ -56,8 +58,10 @@ def store_predictions(con, df: pd.DataFrame, items: list[dict], now_iso: str):
 def _actuals(hg, ag):
     return {"over15": hg + ag > 1.5, "over25": hg + ag > 2.5, "over35": hg + ag > 3.5,
             "btts": hg > 0 and ag > 0, "home": hg > ag, "draw": hg == ag, "away": ag > hg,
-            "home_o05": hg > 0, "home_o15": hg > 1, "away_o05": ag > 0, "away_o15": ag > 1,
-            "btts_home": hg > 0 and ag > 0 and hg > ag, "btts_away": hg > 0 and ag > 0 and ag > hg}
+            "btts_home": hg > 0 and ag > 0 and hg > ag, "btts_away": hg > 0 and ag > 0 and ag > hg,
+            **{f"{s}_{k}{l}": w and (hg + ag > t) if k == "o" else w and (hg + ag < t)
+               for s, w in (("home", hg > ag), ("away", ag > hg))
+               for k, l, t in (("o", "15", 1.5), ("o", "25", 2.5), ("o", "35", 3.5), ("u", "25", 2.5), ("u", "35", 3.5))}}
 
 
 def _live_track(settled: list[dict]):
@@ -118,7 +122,7 @@ def export(con, df: pd.DataFrame, items: list[dict], info: dict, demo: bool, exp
     payload = {
         "generated_at": now.isoformat(timespec="seconds"), "demo": demo,
         "error": info.get("error"), "n_train": info.get("n_train"),
-        "markets": {**BINARY, "home": "Hazai győzelem", "draw": "Döntetlen", "away": "Vendég győzelem"},
+        "markets": {**BINARY, **DERIVED, "home": "Hazai győzelem", "draw": "Döntetlen", "away": "Vendég győzelem"},
         "thresholds": {m: list(t) for m, t in THRESHOLDS.items()},
         "leagues": sorted({u["league"] for u in upcoming}),
         "upcoming": upcoming, "settled": settled[:80],

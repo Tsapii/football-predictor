@@ -8,12 +8,16 @@ import argparse
 from datetime import datetime, timezone
 
 from . import db, demo, export, odds, stack, tuning
-from .api import ApiFootball
+from .api import ApiFootball, QuotaExceeded
 from .config import (API_KEY, CUP_IDS, DATA_DIR, DB_PATH, EXPORT_DIR, HISTORY_SEASONS, ODDS_BOOKMAKER,
                      PLAYER_BUDGET, UPCOMING_DAYS, current_season)
 from .features import build_features
 from .model import train_and_predict
 from .update import check_leagues, update_fixtures, update_injuries, update_player_ratings
+
+
+QUOTA_FLOOR = 50   # ennyi kérés alatt nem is próbálkozunk
+RESERVE = 600      # a játékos-letöltés ennyit hagy meg a sérültekre, oddsokra és tartalékra
 
 
 def log(msg):
@@ -47,21 +51,40 @@ def main():
         con = db.connect(DB_PATH)
         if not args.no_update:
             api = ApiFootball(API_KEY)
-            seasons = list(range(season - HISTORY_SEASONS, season + 1))
-            log(f"Meccsek letöltése ({seasons[0]}–{season})...")
-            update_fixtures(api, con, seasons, season, log)
-            log("Játékosértékelések...")
-            try:
-                update_player_ratings(api, con, args.player_budget, log)
-            except Exception as e:  # nem kritikus: a tanítás a meglévő adattal folytatódik
-                con.commit()
-                log(f"FIGYELEM: a játékosértékelések letöltése megszakadt: {e}")
-            log("Sérültek...")
-            try:
-                update_injuries(api, con, int(now.timestamp()), UPCOMING_DAYS, log)
-            except Exception as e:  # nem kritikus: sérültadat nélkül a hiányzó-jellemzők hiányoznak
-                con.commit()
-                log(f"FIGYELEM: a sérültek letöltése megszakadt: {e}")
+            remaining = api.refresh_quota()
+            log(f"API napi keret: még {remaining} kérés" if remaining is not None else "API napi keret: ismeretlen")
+            dead = remaining is not None and remaining <= QUOTA_FLOOR  # elfogyott: csak a meglévő adatból dolgozunk
+            if dead:
+                log("FIGYELEM: a napi API-keret gyakorlatilag elfogyott, a letöltést kihagyom (a tanítás a meglévő adattal fut).")
+
+            def step(name, fn, *a):
+                """Egy letöltési lépés; hiba esetén a futás a meglévő adattal folytatódik. True, ha elfogyott a keret."""
+                try:
+                    fn(*a)
+                    return False
+                except QuotaExceeded as e:
+                    con.commit()
+                    log(f"FIGYELEM: {name}: elfogyott a napi API-keret ({e}). A további letöltést kihagyom.")
+                    return True
+                except Exception as e:  # nem kritikus: a tanítás a meglévő adattal folytatódik
+                    con.commit()
+                    log(f"FIGYELEM: {name} megszakadt: {e}")
+                    return False
+
+            if not dead:
+                seasons = list(range(season - HISTORY_SEASONS, season + 1))
+                log(f"Meccsek letöltése ({seasons[0]}–{season})...")
+                dead = step("meccsek", update_fixtures, api, con, seasons, season, log)
+            if not dead:
+                log("Játékosértékelések...")
+                # a keretből meghagyjuk a sérültekre, oddsokra és tartalékra szánt részt
+                budget = args.player_budget if api.remaining is None else max(0, min(args.player_budget, api.remaining - RESERVE))
+                dead = step("játékosértékelések", update_player_ratings, api, con, budget, log)
+            if not dead:
+                log("Sérültek...")
+                dead = step("sérültek", update_injuries, api, con, int(now.timestamp()), UPCOMING_DAYS, log)
+            if dead:
+                api.remaining = 0  # az odds-lekérést is kihagyjuk
 
     fx = db.fixtures_df(con)
     log(f"Adatbázis: {len(fx)} meccs, ebből lezárt: {int(fx['hg'].notna().sum())}")
@@ -83,7 +106,7 @@ def main():
     log("Oddsok...")
     if args.demo:
         odds_map = demo.fake_odds(preds)
-    elif api is not None:
+    elif api is not None and api.remaining != 0:
         odds_map = odds.fetch_odds(api, season, ODDS_BOOKMAKER, log)
     else:
         odds_map = {}

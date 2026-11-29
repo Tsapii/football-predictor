@@ -194,6 +194,11 @@ def build_features(fx: pd.DataFrame, ratings: dict, cup_ids: set, players: dict 
     out["over25"] = np.where(fin, (tot > 2.5).astype(float), np.nan)
     out["over35"] = np.where(fin, (tot > 3.5).astype(float), np.nan)
     out["btts"] = np.where(fin, ((out["hg"] > 0) & (out["ag"] > 0)).astype(float), np.nan)
+    for name, cond in (("home_o05", out["hg"] > 0), ("home_o15", out["hg"] > 1),
+                       ("away_o05", out["ag"] > 0), ("away_o15", out["ag"] > 1),
+                       ("btts_home", (out["hg"] > 0) & (out["ag"] > 0) & (out["hg"] > out["ag"])),
+                       ("btts_away", (out["hg"] > 0) & (out["ag"] > 0) & (out["ag"] > out["hg"]))):
+        out[name] = np.where(fin, cond.astype(float), np.nan)
     out["result"] = np.where(fin, np.where(out["hg"] > out["ag"], 0, np.where(out["hg"] == out["ag"], 1, 2)), np.nan)
     out["finished"] = fin
     return out

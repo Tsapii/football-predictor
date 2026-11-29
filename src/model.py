@@ -15,7 +15,11 @@ from sklearn.preprocessing import StandardScaler
 from .config import UPCOMING_DAYS
 from .features import FEATURE_COLS
 
-BINARY = {"over15": "Over 1.5", "over25": "Over 2.5", "over35": "Over 3.5", "btts": "Mindkét csapat lő gólt"}
+CORE_BINARY = ["over15", "over25", "over35", "btts"]  # a hangolás és az odds-integráció ezekre épül
+BINARY = {"over15": "Over 1.5", "over25": "Over 2.5", "over35": "Over 3.5", "btts": "Mindkét csapat lő gólt",
+          "home_o05": "Hazai csapat gólt szerez (1+)", "home_o15": "Hazai csapat 2+ gólt szerez",
+          "away_o05": "Vendég csapat gólt szerez (1+)", "away_o15": "Vendég csapat 2+ gólt szerez",
+          "btts_home": "Mindkét csapat lő gólt + hazai győzelem", "btts_away": "Mindkét csapat lő gólt + vendég győzelem"}
 MIN_HISTORY = 3
 MIN_TRAIN_ROWS = 300
 
@@ -71,6 +75,30 @@ class Blend:
         if self.lr is None:
             return self.gb.predict_proba(X)
         return self.w * self.gb.predict_proba(X) + (1 - self.w) * self.lr.predict_proba(X)
+
+
+def make_coherent(p: dict) -> dict:
+    """A külön tanult piacok valószínűségei nem mondhatnak ellent egymásnak (pl. a "mindkét csapat lő és
+    hazai nyer" nem lehet több, mint a "mindkét csapat lő" vagy a hazai győzelem)."""
+    q = dict(p)
+
+    def cap(k, *ups):
+        if k in q:
+            for u in ups:
+                if u in q:
+                    q[k] = min(q[k], q[u])
+
+    cap("over25", "over15"); cap("over35", "over25")
+    cap("home_o15", "home_o05"); cap("away_o15", "away_o05")
+    cap("btts", "home_o05", "away_o05")
+    cap("btts_home", "btts", "home"); cap("btts_away", "btts", "away")
+    if all(k in q for k in ("btts_home", "btts_away", "btts")):
+        tot = q["btts_home"] + q["btts_away"]
+        if tot > q["btts"] and tot > 0:
+            f = q["btts"] / tot
+            q["btts_home"] *= f
+            q["btts_away"] *= f
+    return q
 
 
 def p1(model, X):

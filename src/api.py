@@ -6,6 +6,10 @@ import requests
 from .config import API_BASE
 
 
+class QuotaExceeded(RuntimeError):
+    """Elfogyott a napi API-keret."""
+
+
 class ApiFootball:
     def __init__(self, key: str):
         if not key:
@@ -35,9 +39,23 @@ class ApiFootball:
                 if isinstance(errors, dict) and "rateLimit" in errors:
                     time.sleep(15 * (attempt + 1))  # percenkénti limit
                     continue
+                if isinstance(errors, dict) and "requests" in errors:
+                    self.remaining = 0
+                    raise QuotaExceeded(str(errors["requests"]))
                 raise RuntimeError(f"API-Football hiba ({path} {params}): {errors}")
             return data
         raise RuntimeError(f"API-Football: túl sok újrapróbálkozás ({path} {params})")
+
+    def refresh_quota(self) -> int | None:
+        """Hátralévő napi kérések száma (a /status végpont nem fogyaszt keretet). Hiba esetén None."""
+        try:
+            r = self.session.get(f"{API_BASE}/status", timeout=30)
+            req = (r.json().get("response") or {}).get("requests") or {}
+            if "limit_day" in req and "current" in req:
+                self.remaining = int(req["limit_day"]) - int(req["current"])
+        except Exception:
+            pass
+        return self.remaining
 
     def get(self, path: str, **params):
         return self._call(path, **params).get("response", [])

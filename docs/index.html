@@ -132,13 +132,15 @@ function renderPerf() {
      <td>${t.accuracy == null ? '–' : pct(t.accuracy)}</td><td>${t.conf_n}</td><td>${t.conf_hit == null ? '–' : pct(t.conf_hit)}</td></tr>`).join('');
   const cal = (D.holdout.over25?.calibration || []).map(b =>
     `<tr><td>${pct(b.p)}</td><td>${pct(b.actual)}</td><td>${b.n}</td></tr>`).join('');
+  // a tipp iránya: 50% fölött az "igen" oldal, alatta a másik (a megjelenített % a tippelt oldal esélye)
+  const side = (p, yes, no) => `${p > .5 ? yes : no} ${pct(Math.max(p, 1 - p))}`;
   const settled = D.settled.slice(0, 40).map(s => {
     const mark = ok => `<span class="${ok ? 'ok' : 'no'}">${ok ? '✓' : '✗'}</span>`;
     const pick = ['home', 'draw', 'away'].reduce((a, b) => s.probs[a] > s.probs[b] ? a : b);
     return `<tr><td>${esc(s.home)} – ${esc(s.away)}</td><td>${esc(s.score)}</td>
-      <td>${pct(s.probs.over25)} ${mark((s.probs.over25 > .5) === s.actual.over25)}</td>
-      <td>${pct(s.probs.btts)} ${mark((s.probs.btts > .5) === s.actual.btts)}</td>
-      <td>${esc(D.markets[pick])} ${mark(s.actual[pick])}</td></tr>`;
+      <td>${side(s.probs.over25, 'Over 2.5', 'Under 2.5')} ${mark((s.probs.over25 > .5) === s.actual.over25)}</td>
+      <td>${side(s.probs.btts, 'Igen', 'Nem')} ${mark((s.probs.btts > .5) === s.actual.btts)}</td>
+      <td>${esc(D.markets[pick])} ${pct(s.probs[pick])} ${mark(s.actual[pick])}</td></tr>`;
   }).join('');
   const hist = (D.history || []).slice(-12).reverse().map(h =>
     `<tr><td>${esc(h.run_at.slice(0, 16).replace('T', ' '))}</td><td>${h.n_train}</td>
@@ -169,7 +171,7 @@ function renderPerf() {
     <p class="note">Ha a modell 60%-ot mond, a meccsek ~60%-ában kell Over 2.5-nek lennie.</p>
     <div class="wrap"><table><tr><th>Tippelt</th><th>Tényleges</th><th>Meccs</th></tr>${cal}</table></div>
     <h2>Legutóbbi lezárt tippek</h2>
-    <div class="wrap"><table><tr><th>Meccs</th><th>Eredmény</th><th>Over 2.5</th><th>BTTS</th><th>1X2 tipp</th></tr>${settled || '<tr><td colspan=5>Még nincs.</td></tr>'}</table></div>
+    <div class="wrap"><table><tr><th>Meccs</th><th>Eredmény</th><th>Over 2.5 tipp</th><th>Mindkét csapat lő gólt tipp</th><th>1X2 tipp</th></tr>${settled || '<tr><td colspan=5>Még nincs.</td></tr>'}</table></div>
     <h2>Tanulási előzmények</h2>
     <p class="note">Minden futás újratanul az új eredményekből. A javulás az alapmodellhez mért Brier-javulás.</p>
     <div class="wrap"><table><tr><th>Futás</th><th>Tanító meccs</th><th>Over 2.5</th><th>1X2</th></tr>${hist}</table></div>`;

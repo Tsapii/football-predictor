@@ -84,6 +84,55 @@ def update_player_ratings(api, con, budget: int, log=print):
     log(f"  játékos-értékelések: {done} meccs most, még hátra: {remaining}")
 
 
+def _num(v):
+    """API-érték -> float (pl. "1.23", 12, None, "55%" -> szám vagy None)."""
+    if v is None:
+        return None
+    try:
+        return float(str(v).rstrip("%"))
+    except ValueError:
+        return None
+
+
+def parse_stats(entry: dict) -> tuple:
+    d = {s.get("type"): s.get("value") for s in entry.get("statistics") or []}
+    return _num(d.get("expected_goals")), _num(d.get("Total Shots")), _num(d.get("Shots on Goal"))
+
+
+def update_match_stats(api, con, budget: int, now_ts: int, log=print):
+    """Lezárt meccsenként 1 kérés: xG, lövések, kapura lövések csapatonként. A legfrissebbekkel kezdünk."""
+    todo = con.execute(
+        "SELECT id, ts FROM fixtures WHERE status IN ('FT','AET','PEN') "
+        "AND id NOT IN (SELECT fixture_id FROM stats_done) ORDER BY ts DESC LIMIT ?", (budget,)).fetchall()
+    done = 0
+    for fid, ts in todo:
+        if api.remaining is not None and api.remaining < MIN_REMAINING_REQUESTS:
+            log(f"  napi keret közel a határhoz ({api.remaining}), leállok")
+            break
+        resp = api.get("fixtures/statistics", fixture=fid)
+        for entry in resp:
+            xg, shots, sot = parse_stats(entry)
+            con.execute("INSERT OR REPLACE INTO match_stats(fixture_id, team_id, xg, shots, sot) VALUES(?,?,?,?,?)",
+                        (fid, entry["team"]["id"], xg, shots, sot))
+        if resp or now_ts - ts > 3 * 86400:  # üres válasz friss meccsnél: később újra próbáljuk
+            con.execute("INSERT OR REPLACE INTO stats_done(fixture_id) VALUES(?)", (fid,))
+        done += 1
+        if done % 100 == 0:
+            con.commit()
+        time.sleep(0.2)
+    con.commit()
+    remaining = con.execute(
+        "SELECT COUNT(*) FROM fixtures WHERE status IN ('FT','AET','PEN') "
+        "AND id NOT IN (SELECT fixture_id FROM stats_done)").fetchone()[0]
+    log(f"  meccsstatisztika: {done} meccs most, még hátra: {remaining}")
+    for lid, total, with_stats, with_xg in con.execute(
+            "SELECT f.league_id, COUNT(DISTINCT f.id), COUNT(DISTINCT m.fixture_id), "
+            "COUNT(DISTINCT CASE WHEN m.xg IS NOT NULL THEN m.fixture_id END) "
+            "FROM fixtures f LEFT JOIN match_stats m ON m.fixture_id = f.id "
+            "WHERE f.status IN ('FT','AET','PEN') GROUP BY f.league_id").fetchall():
+        log(f"    liga {lid}: {with_stats}/{total} meccsnek van lövésadata, ebből {with_xg} xG-vel")
+
+
 def update_injuries(api, con, now_ts: int, days: int, log=print):
     """Közelgő meccsenként 1 kérés: ki hiányzik (sérült/eltiltott). Minden futáskor frissítjük."""
     ids = [r[0] for r in con.execute(

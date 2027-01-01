@@ -10,10 +10,11 @@ from datetime import datetime, timezone
 from . import db, demo, export, odds, stack, tuning
 from .api import ApiFootball, QuotaExceeded
 from .config import (API_KEY, CUP_IDS, DATA_DIR, DB_PATH, EXPORT_DIR, HISTORY_SEASONS, ODDS_BOOKMAKER,
-                     PLAYER_BUDGET, UPCOMING_DAYS, current_season)
+                     PLAYER_BUDGET, STATS_BUDGET, UPCOMING_DAYS, current_season)
 from .features import build_features
 from .model import train_and_predict
-from .update import check_leagues, update_fixtures, update_injuries, update_player_ratings
+from .update import (check_leagues, update_fixtures, update_injuries, update_match_stats,
+                     update_player_ratings)
 
 
 QUOTA_FLOOR = 50   # ennyi kérés alatt nem is próbálkozunk
@@ -81,6 +82,10 @@ def main():
                 budget = args.player_budget if api.remaining is None else max(0, min(args.player_budget, api.remaining - RESERVE))
                 dead = step("játékosértékelések", update_player_ratings, api, con, budget, log)
             if not dead:
+                log("Meccsstatisztika (xG, lövések)...")
+                budget = max(0, min(STATS_BUDGET, api.remaining - RESERVE)) if api.remaining is not None else STATS_BUDGET
+                dead = step("meccsstatisztika", update_match_stats, api, con, budget, int(now.timestamp()), log)
+            if not dead:
                 log("Sérültek...")
                 dead = step("sérültek", update_injuries, api, con, int(now.timestamp()), UPCOMING_DAYS, log)
             if dead:
@@ -88,7 +93,8 @@ def main():
 
     fx = db.fixtures_df(con)
     log(f"Adatbázis: {len(fx)} meccs, ebből lezárt: {int(fx['hg'].notna().sum())}")
-    df = build_features(fx, db.ratings_map(con), CUP_IDS, db.players_map(con), db.injuries_map(con))
+    df = build_features(fx, db.ratings_map(con), CUP_IDS, db.players_map(con), db.injuries_map(con),
+                          db.stats_map(con))
 
     log("Modellválasztás...")
     cfg = tuning.maybe_tune(con, df, now, force=args.force_tune, log=log)

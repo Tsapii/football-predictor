@@ -18,9 +18,11 @@ from .config import FINISHED
 ELO_START, ELO_K, ELO_HOME = 1500.0, 20.0, 60.0
 
 SIDE_KEYS = ["n", "gf5", "ga5", "gf10", "ga10", "ov25_10", "btts10", "ppg5", "vgf5", "vga5",
-             "rest", "rating5", "elo", "pos", "ppg_t", "gdpg_t", "played_t", "miss_n", "miss_imp", "miss_ga", "att", "dfn"]
+             "rest", "rating5", "elo", "pos", "ppg_t", "gdpg_t", "played_t", "miss_n", "miss_imp", "miss_ga", "att", "dfn",
+             "xgf5", "xga5", "xgf10", "xga10", "sf10", "sa10", "sotf10", "sota10"]
 SHARED_KEYS = ["elo_diff", "pos_diff", "exp_goals", "lg_goals", "is_cup", "dc_lam_h", "dc_lam_a",
-               "dc_over15", "dc_over25", "dc_over35", "dc_btts", "dc_home", "dc_draw", "dc_away"]
+               "dc_over15", "dc_over25", "dc_over35", "dc_btts", "dc_home", "dc_draw", "dc_away", "exp_xg"]
+XG_PREFIXES = ("xg", "sf", "sa", "sotf", "sota")  # a meccsstatisztikából jövő jellemzők (lásd model.cols_for)
 FEATURE_COLS = [f"{s}_{k}" for s in ("h", "a") for k in SIDE_KEYS] + SHARED_KEYS
 
 
@@ -49,6 +51,12 @@ def _poisson_probs(lh: float, la: float) -> dict:
 
 def _mean(vals):
     return float(np.mean(vals)) if len(vals) else np.nan
+
+
+def _nmean(vals):
+    """Átlag a hiányzó (NaN) értékek nélkül; ha nincs érték, NaN."""
+    v = [x for x in vals if x == x]
+    return float(np.mean(v)) if v else np.nan
 
 
 def _regulars(dq) -> dict | None:
@@ -82,8 +90,10 @@ def _missing(regulars: dict | None, absent_ids) -> tuple:
 
 
 def build_features(fx: pd.DataFrame, ratings: dict, cup_ids: set, players: dict | None = None,
-                   injuries: tuple | None = None) -> pd.DataFrame:
+                   injuries: tuple | None = None, stats: dict | None = None) -> pd.DataFrame:
     players = players or {}
+    stats = stats or {}
+    xhist = defaultdict(lambda: deque(maxlen=10))  # (xG+, xG-, lövés+, lövés-, kapura+, kapura-), hiány: NaN
     inj, inj_checked = injuries or ({}, set())
     att, dfn = defaultdict(float), defaultdict(float)
     glob = [0.0, 0.0, 0]  # hazai gólok, vendég gólok, meccsek (az összes ligában)
@@ -121,6 +131,12 @@ def build_features(fx: pd.DataFrame, ratings: dict, cup_ids: set, players: dict 
             f[f"{side}_rest"] = min((r.ts - last_ts[team]) / 86400.0, 21.0) if team in last_ts else np.nan
             f[f"{side}_rating5"] = _mean(list(rhist[team]))
             f[f"{side}_elo"] = elo[team]
+            xh = list(xhist[team])
+            for nm, i in (("xgf", 0), ("xga", 1)):
+                f[f"{side}_{nm}5"] = _nmean([x[i] for x in xh[-5:]])
+                f[f"{side}_{nm}10"] = _nmean([x[i] for x in xh])
+            for nm, i in (("sf10", 2), ("sa10", 3), ("sotf10", 4), ("sota10", 5)):
+                f[f"{side}_{nm}"] = _nmean([x[i] for x in xh])
             regs = _regulars(squad[team])
             if (r.id, team) in players:  # a meccs tényleges összeállítása ismert
                 absent = set(regs or ()) - {x[0] for x in players[(r.id, team)]}
@@ -146,6 +162,7 @@ def build_features(fx: pd.DataFrame, ratings: dict, cup_ids: set, players: dict 
         goals, n = lg[key]
         f["lg_goals"] = goals / n if n >= 5 else np.nan
         f["is_cup"] = int(r.league_id in cup_ids)
+        f["exp_xg"] = (f["h_xgf10"] + f["a_xga10"]) / 2 + (f["a_xgf10"] + f["h_xga10"]) / 2  # NaN, ha bármelyik hiányzik
 
         # Poisson-erősség: várható gólok és az ebből számolt piaci valószínűségek
         base = goals / (2 * n) if n >= 5 else (sum(glob[:2]) / (2 * glob[2]) if glob[2] >= 20 else 1.35)
@@ -165,6 +182,12 @@ def build_features(fx: pd.DataFrame, ratings: dict, cup_ids: set, players: dict 
             hist[r.home_id].append((hg, ag, hp, r.ts, True))
             hist[r.away_id].append((ag, hg, ap, r.ts, False))
             last_ts[r.home_id] = last_ts[r.away_id] = r.ts
+            sh, sa = stats.get((r.id, r.home_id)), stats.get((r.id, r.away_id))
+            if sh and sa:  # mindkét csapat statisztikája megvan
+                nn = lambda v: np.nan if v is None else float(v)
+                xh_, xa_ = [nn(v) for v in sh], [nn(v) for v in sa]
+                xhist[r.home_id].append((xh_[0], xa_[0], xh_[1], xa_[1], xh_[2], xa_[2]))
+                xhist[r.away_id].append((xa_[0], xh_[0], xa_[1], xh_[1], xa_[2], xh_[2]))
             exp_h = 1 / (1 + 10 ** (-(elo[r.home_id] + ELO_HOME - elo[r.away_id]) / 400))
             score = 1.0 if hg > ag else 0.5 if hg == ag else 0.0
             delta = ELO_K * (np.log(abs(hg - ag) + 1) + 1) * (score - exp_h)

@@ -19,6 +19,9 @@ CREATE TABLE IF NOT EXISTS history(run_at TEXT PRIMARY KEY, payload TEXT);
 CREATE TABLE IF NOT EXISTS player_matches(
   fixture_id INTEGER, team_id INTEGER, player_id INTEGER, minutes INTEGER, rating REAL,
   goals INTEGER, assists INTEGER, PRIMARY KEY(fixture_id, team_id, player_id));
+CREATE TABLE IF NOT EXISTS match_stats(
+  fixture_id INTEGER, team_id INTEGER, xg REAL, shots INTEGER, sot INTEGER, PRIMARY KEY(fixture_id, team_id));
+CREATE TABLE IF NOT EXISTS stats_done(fixture_id INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS injuries(
   fixture_id INTEGER, team_id INTEGER, player_id INTEGER, name TEXT, reason TEXT,
   PRIMARY KEY(fixture_id, team_id, player_id));
@@ -67,6 +70,12 @@ def players_map(con) -> dict[tuple[int, int], list[tuple]]:
             "SELECT fixture_id, team_id, player_id, minutes, rating, goals, assists FROM player_matches WHERE minutes > 0"):
         out.setdefault((f, t), []).append((p, m, r, g or 0, a or 0))
     return out
+
+
+def stats_map(con) -> dict[tuple[int, int], tuple]:
+    """(meccs, csapat) -> (xG, lövések, kapura lövések); ami hiányzik, None."""
+    return {(f, t): (xg, sh, sot) for f, t, xg, sh, sot in
+            con.execute("SELECT fixture_id, team_id, xg, shots, sot FROM match_stats")}
 
 
 def injuries_map(con) -> tuple[dict[tuple[int, int], set], set]:

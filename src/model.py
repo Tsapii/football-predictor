@@ -13,7 +13,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from .config import UPCOMING_DAYS
-from .features import FEATURE_COLS
+from .features import FEATURE_COLS, XG_PREFIXES
 
 CORE_BINARY = ["over15", "over25", "over35", "btts"]  # a hangolás és az odds-integráció ezekre épül
 BINARY = {"over15": "Over 1.5", "over25": "Over 2.5", "over35": "Over 3.5", "btts": "Mindkét csapat lő gólt",
@@ -28,11 +28,13 @@ MIN_HISTORY = 3
 MIN_TRAIN_ROWS = 300
 
 DEFAULT_CFG = {"max_depth": 3, "learning_rate": 0.04, "max_iter": 250, "min_samples_leaf": 50,
-               "l2": 2.0, "w_gb": 0.5, "lr_C": 0.3, "features": "all"}
+               "l2": 2.0, "w_gb": 0.5, "lr_C": 0.3, "features": "all", "use_xg": True}
 
 
 def cols_for(cfg: dict) -> list[str]:
     cols, f = list(FEATURE_COLS), cfg.get("features", "all")
+    if not cfg.get("use_xg", True):
+        cols = [c for c in cols if not (c[2:].startswith(XG_PREFIXES) or c == "exp_xg")]
     if f == "no_rating":
         cols = [c for c in cols if "rating" not in c]
     elif f == "no_dc":

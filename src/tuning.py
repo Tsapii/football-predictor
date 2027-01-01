@@ -27,6 +27,7 @@ SPACE = {
     "w_gb": [0.0, 0.3, 0.5, 0.7, 1.0],
     "lr_C": [0.1, 0.3, 1.0],
     "features": ["all", "no_rating", "no_table", "no_squad", "no_dc"],
+    "use_xg": [True, False],
 }
 FOLDS = [(0.55, 0.70), (0.70, 0.85), (0.85, 1.0)]
 

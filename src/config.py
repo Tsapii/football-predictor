@@ -38,6 +38,8 @@ HISTORY_SEASONS = int(os.environ.get("HISTORY_SEASONS", "4"))
 # Napi/futásonkénti keret a meccsenkénti játékosértékelés-lekérésre (1 kérés / meccs).
 # A backfill több futás alatt fokozatosan fejeződik be, a legfrissebb meccsekkel kezdve.
 PLAYER_BUDGET = int(os.environ.get("PLAYER_BUDGET", "2500"))
+# Meccsenkénti statisztika (xG, lövések): 1 kérés / meccs, a backfill néhány nap alatt fejeződik be.
+STATS_BUDGET = int(os.environ.get("STATS_BUDGET", "2500"))
 MIN_REMAINING_REQUESTS = 300  # ennyi napi kérést mindig meghagyunk
 
 UPCOMING_DAYS = int(os.environ.get("UPCOMING_DAYS", "7"))

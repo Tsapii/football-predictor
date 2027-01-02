@@ -149,6 +149,8 @@ def build_slip(matches: list[dict], pool: str, k: int, n: int, objective: str):
             best = (crit, combo, s)
     if best is None or best[2]["ev"] < MIN_EV:
         return None
+    if objective == "high" and best[2]["p_atleast"] < MIN_P["high"][(k, n)]:
+        return None  # a nagy szorzó csak akkor ajánlat, ha az esélye is elfogadható; különben inkább nincs szelvény
     _, combo, stats = best
     legs = []
     for leg, m in sorted(combo, key=lambda x: x[1]["ts"]):

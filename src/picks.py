@@ -25,7 +25,9 @@ SAFE_MIN_RET = 2.0     # a "Tuti" szelvény kifizetése (mind bejön) legalább 
 MAX_SAME_MARKET = 2    # egy szelvényen legfeljebb ennyi tipp lehet ugyanabból a piacból (a gólszint közös kockázat)
 MIN_EV = 0.85          # ennél rosszabb várható kifizetésű szelvényt nem ajánlunk
 UNDER_HAIRCUT = 0.02   # az idei gólszint miatt a modell az Under/Nem tippeket túlbecsüli
-MIN_P = {"value": {3: 0.45, 4: 0.30}, "high": {3: 0.20, 4: 0.12}}
+MIN_P = {"value": {(3, 4): 0.45, (4, 5): 0.30, (3, 3): 0.30}, "high": {(3, 4): 0.20, (4, 5): 0.12, (3, 3): 0.10}}
+# Háttérben (a dashboardon nem látszva, csak a papíros követésben) mért további formátumok: megmutatják, melyik hoz a legtöbbet
+SHADOW_SYSTEMS = ((4, 5), (3, 3))
 VOID_STATUS = ("PST", "CANC", "ABD", "AWD", "WO", "SUSP", "INT")
 
 VERSION = 4  # a szelvények építési módja; a régebbi, még le nem zárt mai szelvényeket újraépítjük
@@ -140,7 +142,7 @@ def build_slip(matches: list[dict], pool: str, k: int, n: int, objective: str):
             ok = (s["ret_all"] or 0) >= SAFE_MIN_RET
             crit = (ok, s["p_atleast"], s["ev"])
         else:
-            ok = s["p_atleast"] >= MIN_P[objective][k]
+            ok = s["p_atleast"] >= MIN_P[objective][(k, n)]
             metric = s["ev"] if objective == "value" else (s["ret_all"] or 0)
             crit = (ok, metric if ok else s["p_atleast"], 0)
         if best is None or crit > best[0]:
@@ -155,13 +157,15 @@ def build_slip(matches: list[dict], pool: str, k: int, n: int, objective: str):
             "objective": objective, "legs": legs, "stats": stats}
 
 
-def build_all(matches: list[dict]) -> list[dict]:
+def build_all(matches: list[dict], shadow: bool = False) -> list[dict]:
     slips = []
     for pool in POOLS:
-        for k, n in SYSTEMS:
+        for k, n in (SHADOW_SYSTEMS if shadow else SYSTEMS):
             for obj in OBJECTIVES:
                 s = build_slip(matches, pool, k, n, obj)
                 if s:
+                    if shadow:
+                        s["shadow"] = True
                     slips.append(s)
     return slips
 
@@ -219,7 +223,7 @@ def tracking(con) -> list[dict]:
     for (payload,) in con.execute("SELECT payload FROM slips"):
         s = json.loads(payload)
         a = agg.setdefault(s["key"], {"key": s["key"], "pool": s["pool"], "system": s["system"],
-                                      "objective": s["objective"], "n": 0, "open": 0, "returned": 0.0,
+                                      "objective": s["objective"], "shadow": bool(s.get("shadow")), "n": 0, "open": 0, "returned": 0.0,
                                       "won": 0, "expected": 0.0})
         r = s.get("result")
         if not r:
@@ -232,7 +236,7 @@ def tracking(con) -> list[dict]:
     for a in agg.values():
         a["roi"] = (a["returned"] / a["n"] - 1) if a["n"] else None
         a["expected_roi"] = (a["expected"] / a["n"] - 1) if a["n"] else None
-    return sorted(agg.values(), key=lambda a: (a["pool"], a["system"], a["objective"]))
+    return sorted(agg.values(), key=lambda a: (a["shadow"], a["pool"], a["system"], a["objective"]))
 
 
 def run(con, upcoming: list[dict], now: datetime) -> dict:
@@ -249,6 +253,11 @@ def run(con, upcoming: list[dict], now: datetime) -> dict:
     if not stored:
         stored = build_all(_matches_on(upcoming, today, now_ts))
         store_slips(con, today_str, stored, now.isoformat(timespec="seconds"))
+    if not any(s.get("shadow") for s in stored):
+        store_slips(con, today_str, build_all(_matches_on(upcoming, today, now_ts), shadow=True),
+                    now.isoformat(timespec="seconds"))
+        stored = [json.loads(p) for (p,) in con.execute("SELECT payload FROM slips WHERE day = ?", (today_str,))]
+    stored = [s for s in stored if not s.get("shadow")]
     prev = build_all(_matches_on(upcoming, tomorrow, now_ts))
     order = {f"{p}|{k}/{n}|{o}": i for i, (p, (k, n), o) in enumerate(
         itertools.product(POOLS, SYSTEMS, OBJECTIVES))}

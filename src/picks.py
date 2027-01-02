@@ -1,0 +1,231 @@
+"""Napi ajánlat: rendszerfogadás-szelvények (3/4 és 4/5) a modell valószínűségeiből és a bookmaker oddsaiból.
+
+Egy k/n szelvény n tippet tartalmaz, a tét egyenlően oszlik az n-ből k-t tartalmazó összes kötés között
+(pl. 3/4 = 4 hármas kötés), ezért n-k tipp elbukhat. A kifizetést és a várható értéket az összes kimeneten
+(feltételezve, hogy a meccsek függetlenek) pontosan kiszámoljuk. Minden szelvényből háromfélét építünk:
+  safe  – a legnagyobb eséllyel talál legalább k tippet,
+  value – a legnagyobb várható kifizetés (a modell valószínűségei × az oddsok),
+  high  – a legnagyobb kifizetés, ha mind bejön, de még elfogadható eséllyel.
+A szelvényeket naponta egyszer rögzítjük, és a meccsek után kiértékeljük (papíros követés, 1 egység/szelvény).
+"""
+import itertools
+import json
+import math
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+BUDAPEST = ZoneInfo("Europe/Budapest")
+SYSTEMS = ((3, 4), (4, 5))
+POOLS = {"1x2": "1X2", "mixed": "Vegyes (1X2, gólszám, BTTS)"}
+OBJECTIVES = {"safe": "Legbiztosabb", "value": "Arany középút", "high": "Nagy odds"}
+TOP = 12  # ennyi meccs közül keressük a legjobb kombinációt
+# Legalább ekkora eséllyel kell a szelvénynek k találatot elérnie (különben az "érték" és a "nagy odds" értelmetlenül kockázatos)
+MIN_P = {"value": {3: 0.35, 4: 0.25}, "high": {3: 0.15, 4: 0.08}}
+VOID_STATUS = ("PST", "CANC", "ABD", "AWD", "WO", "SUSP", "INT")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS slips(
+  day TEXT, key TEXT, created_at TEXT, payload TEXT, PRIMARY KEY(day, key));
+"""
+
+
+def outcome(market: str, hg: int, ag: int) -> bool:
+    t = hg + ag
+    return {"home": hg > ag, "draw": hg == ag, "away": ag > hg,
+            "over15": t > 1.5, "under15": t < 1.5, "over25": t > 2.5, "under25": t < 2.5,
+            "over35": t > 3.5, "under35": t < 3.5,
+            "btts_yes": hg > 0 and ag > 0, "btts_no": not (hg > 0 and ag > 0)}[market]
+
+
+def legs_for(m: dict, pool: str) -> list[dict]:
+    probs, odds = m["probs"], m.get("odds") or {}
+    cand = [("home", "Hazai győzelem", probs.get("home")), ("draw", "Döntetlen", probs.get("draw")),
+            ("away", "Vendég győzelem", probs.get("away"))]
+    if pool == "mixed":
+        for k, lab in (("15", "1.5"), ("25", "2.5"), ("35", "3.5")):
+            p = probs.get("over" + k)
+            if p is not None:
+                cand += [("over" + k, f"Over {lab}", p), ("under" + k, f"Under {lab}", 1 - p)]
+        p = probs.get("btts")
+        if p is not None:
+            cand += [("btts_yes", "Mindkét csapat lő gólt", p), ("btts_no", "Nem lő mindkét csapat", 1 - p)]
+    out = []
+    for key, label, p in cand:
+        o = odds.get(key)
+        if p is None or not o or o < 1.05:
+            continue
+        out.append({"fixture": m["id"], "market": key, "label": label, "p": float(p), "odds": float(o),
+                    "ev": float(p) * float(o)})
+    return out
+
+
+def eval_system(legs: list[dict], k: int) -> dict:
+    """k/n rendszer pontos értékelése. A kifizetés a tét többszöröse (1 = a tét visszajön)."""
+    n = len(legs)
+    ps, os_ = [l["p"] for l in legs], [l["odds"] for l in legs]
+    combos = list(itertools.combinations(range(n), k))
+    prods = {c: float(math.prod(os_[i] for i in c)) for c in combos}
+    p_at = p_all = ev = 0.0
+    ret_all, ret_k = None, []
+    for mask in range(1 << n):
+        hit = {i for i in range(n) if mask >> i & 1}
+        prob = 1.0
+        for i in range(n):
+            prob *= ps[i] if i in hit else 1 - ps[i]
+        if len(hit) < k:
+            continue
+        pay = sum(v for c, v in prods.items() if set(c) <= hit) / len(combos)
+        p_at += prob
+        ev += prob * pay
+        if len(hit) == n:
+            p_all, ret_all = prob, pay
+        if len(hit) == k:
+            ret_k.append(pay)
+    return {"p_atleast": p_at, "p_all": p_all, "ev": ev, "ret_all": ret_all,
+            "ret_k_min": min(ret_k) if ret_k else None, "ret_k_max": max(ret_k) if ret_k else None}
+
+
+def _best_leg(legs: list[dict], objective: str):
+    if objective == "safe":
+        return max(legs, key=lambda l: l["p"], default=None)
+    if objective == "value":
+        ok = [l for l in legs if l["p"] >= 0.40]
+        return max(ok, key=lambda l: l["ev"], default=None)
+    ok = [l for l in legs if l["p"] >= 0.30 and l["ev"] >= 0.80]
+    return max(ok, key=lambda l: l["odds"], default=None)
+
+
+def _score_leg(l: dict, objective: str) -> float:
+    return {"safe": l["p"], "value": l["ev"], "high": l["odds"]}[objective]
+
+
+def build_slip(matches: list[dict], pool: str, k: int, n: int, objective: str):
+    picked = []
+    for m in matches:
+        leg = _best_leg(legs_for(m, pool), objective)
+        if leg:
+            picked.append((leg, m))
+    if len(picked) < n:
+        return None
+    picked.sort(key=lambda x: _score_leg(x[0], objective), reverse=True)
+    picked = picked[:TOP]
+    best = None
+    for combo in itertools.combinations(picked, n):
+        legs = [c[0] for c in combo]
+        s = eval_system(legs, k)
+        if objective == "safe":
+            crit = (True, s["p_atleast"], s["ev"])
+        else:
+            ok = s["p_atleast"] >= MIN_P[objective][k]
+            metric = s["ev"] if objective == "value" else (s["ret_all"] or 0)
+            crit = (ok, metric if ok else s["p_atleast"], 0)
+        if best is None or crit > best[0]:
+            best = (crit, combo, s)
+    _, combo, stats = best
+    legs = []
+    for leg, m in sorted(combo, key=lambda x: x[1]["ts"]):
+        legs.append({**leg, "ts": m["ts"], "league": m["league"], "home": m["home"], "away": m["away"]})
+    return {"key": f"{pool}|{k}/{n}|{objective}", "pool": pool, "system": f"{k}/{n}", "k": k, "n": n,
+            "objective": objective, "legs": legs, "stats": stats}
+
+
+def build_all(matches: list[dict]) -> list[dict]:
+    slips = []
+    for pool in POOLS:
+        for k, n in SYSTEMS:
+            for obj in OBJECTIVES:
+                s = build_slip(matches, pool, k, n, obj)
+                if s:
+                    slips.append(s)
+    return slips
+
+
+def _day_bounds(day):
+    start = datetime(day.year, day.month, day.day, tzinfo=BUDAPEST)
+    return int(start.timestamp()), int((start + timedelta(days=1)).timestamp())
+
+
+def _matches_on(upcoming: list[dict], day, now_ts: int) -> list[dict]:
+    lo, hi = _day_bounds(day)
+    return [m for m in upcoming if max(lo, now_ts + 900) <= m["ts"] < hi and m.get("odds")]
+
+
+def store_slips(con, day_str: str, slips: list[dict], created_at: str):
+    con.executescript(SCHEMA)
+    for s in slips:
+        con.execute("INSERT OR IGNORE INTO slips(day, key, created_at, payload) VALUES(?,?,?,?)",
+                    (day_str, s["key"], created_at, json.dumps(s)))
+    con.commit()
+
+
+def settle(con):
+    """Lezárja azokat a tárolt szelvényeket, amelyeknek minden meccse véget ért (1 egység tét)."""
+    con.executescript(SCHEMA)
+    for day, key, payload in con.execute("SELECT day, key, payload FROM slips").fetchall():
+        s = json.loads(payload)
+        if "result" in s:
+            continue
+        fx = {}
+        for leg in s["legs"]:
+            r = con.execute("SELECT status, hg, ag FROM fixtures WHERE id = ?", (leg["fixture"],)).fetchone()
+            fx[leg["fixture"]] = r
+        if any(r is None for r in fx.values()):
+            continue
+        if any(r[0] in VOID_STATUS for r in fx.values()):
+            s["result"] = {"status": "void", "payout": 1.0, "hits": None}
+        elif all(r[0] in ("FT", "AET", "PEN") and r[1] is not None for r in fx.values()):
+            hits = [outcome(l["market"], fx[l["fixture"]][1], fx[l["fixture"]][2]) for l in s["legs"]]
+            h = [i for i, v in enumerate(hits) if v]
+            combos = list(itertools.combinations(range(s["n"]), s["k"]))
+            pay = sum(math.prod(s["legs"][i]["odds"] for i in c)
+                      for c in combos if set(c) <= set(h)) / len(combos)
+            s["result"] = {"status": "settled", "payout": pay, "hits": len(h), "legs": hits}
+        else:
+            continue
+        con.execute("UPDATE slips SET payload = ? WHERE day = ? AND key = ?", (json.dumps(s), day, key))
+    con.commit()
+
+
+def tracking(con) -> list[dict]:
+    """Szelvénytípusonként: lezárt darabszám, összes tét és visszaváltott összeg (1 egység/szelvény)."""
+    con.executescript(SCHEMA)
+    agg = {}
+    for (payload,) in con.execute("SELECT payload FROM slips"):
+        s = json.loads(payload)
+        a = agg.setdefault(s["key"], {"key": s["key"], "pool": s["pool"], "system": s["system"],
+                                      "objective": s["objective"], "n": 0, "open": 0, "returned": 0.0,
+                                      "won": 0, "expected": 0.0})
+        r = s.get("result")
+        if not r:
+            a["open"] += 1
+        elif r["status"] == "settled":
+            a["n"] += 1
+            a["returned"] += r["payout"]
+            a["won"] += r["payout"] > 0
+            a["expected"] += s["stats"]["ev"]
+    for a in agg.values():
+        a["roi"] = (a["returned"] / a["n"] - 1) if a["n"] else None
+        a["expected_roi"] = (a["expected"] / a["n"] - 1) if a["n"] else None
+    return sorted(agg.values(), key=lambda a: (a["pool"], a["system"], a["objective"]))
+
+
+def run(con, upcoming: list[dict], now: datetime) -> dict:
+    """A dashboardnak szánt rész: a mai (rögzített) és a holnapi (előzetes) ajánlatok + a papíros követés."""
+    now_b = now.astimezone(BUDAPEST)
+    today, tomorrow = now_b.date(), (now_b + timedelta(days=1)).date()
+    now_ts = int(now.timestamp())
+    settle(con)
+    con.executescript(SCHEMA)
+    today_str = today.isoformat()
+    stored = [json.loads(p) for (p,) in con.execute("SELECT payload FROM slips WHERE day = ?", (today_str,))]
+    if not stored:
+        stored = build_all(_matches_on(upcoming, today, now_ts))
+        store_slips(con, today_str, stored, now.isoformat(timespec="seconds"))
+    prev = build_all(_matches_on(upcoming, tomorrow, now_ts))
+    order = {f"{p}|{k}/{n}|{o}": i for i, (p, (k, n), o) in enumerate(
+        itertools.product(POOLS, SYSTEMS, OBJECTIVES))}
+    stored.sort(key=lambda s: order.get(s["key"], 99))
+    prev.sort(key=lambda s: order.get(s["key"], 99))
+    return {"today": {"day": today_str, "slips": stored},
+            "tomorrow": {"day": tomorrow.isoformat(), "slips": prev},
+            "tracking": tracking(con), "pools": POOLS, "objectives": OBJECTIVES}

@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import db
+from . import db, picks
 from .config import LEAGUES
 from .model import BINARY, CORE_BINARY, DERIVED
 
@@ -49,7 +49,7 @@ def store_predictions(con, df: pd.DataFrame, items: list[dict], now_iso: str):
             if side and len(missing[side]) < 6:
                 missing[side].append(f"{name} ({reason})" if reason else name)
         payload = {"probs": it["probs"], "probs_base": it["probs_base"], "market": it["market"],
-                   "source": it["source"], "missing": missing,
+                   "source": it["source"], "missing": missing, "odds": it.get("odds"),
                    "ctx": {out: _clean(row[src]) for src, out in CTX_KEYS.items()}}
         db.save_prediction(con, it["id"], now_iso, payload)
     con.commit()
@@ -100,6 +100,7 @@ def export(con, df: pd.DataFrame, items: list[dict], info: dict, demo: bool, exp
             "home": row["home_name"], "away": row["away_name"], "round": row["round"],
             "probs": stored["probs"], "probs_base": stored["probs_base"], "market": stored["market"],
             "source": stored["source"], "ctx": stored["ctx"], "missing": stored.get("missing"),
+            "odds": stored.get("odds"),
         })
 
     q = con.execute(
@@ -129,6 +130,7 @@ def export(con, df: pd.DataFrame, items: list[dict], info: dict, demo: bool, exp
         "live_track": _live_track(settled), "holdout": info.get("holdout", {}),
         "history": db.load_history(con),
         "odds": {"with_odds": sum(1 for u in upcoming if u["market"]), "stack": stack_info or {}},
+        "picks": picks.run(con, upcoming, now),
         "tuning": {"cfg": info.get("cfg"), "tuned_at": db.meta_get(con, "tuned_at"),
                    "log": json.loads(db.meta_get(con, "tuning_log", "[]"))},
     }

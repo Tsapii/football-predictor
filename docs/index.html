@@ -207,7 +207,7 @@ function renderPicks() {
       return list.length ? `<h2>${esc(P.pools[pool])}</h2><div class="grid">${list.map(slipCard).join('')}</div>` : '';
     }).join('');
   };
-  const trk = P.tracking.map(a => `<tr><td>${esc(P.pools[a.pool])} · ${esc(a.system)} · ${esc(P.objectives[a.objective])}</td>
+  const trk = P.tracking.map(a => `<tr><td>${a.shadow ? '<i>háttérben mért</i> · ' : ''}${esc(a.system)} · ${esc(P.objectives[a.objective])}</td>
     <td>${a.n}</td><td>${a.open}</td><td>${a.n ? (a.returned).toFixed(1) : '–'}</td>
     <td class="${a.roi > 0 ? 'ok' : a.roi < 0 ? 'no' : ''}">${a.roi == null ? '–' : (a.roi * 100).toFixed(0) + '%'}</td>
     <td>${a.expected_roi == null ? '–' : (a.expected_roi * 100).toFixed(0) + '%'}</td></tr>`).join('');
@@ -218,7 +218,7 @@ function renderPicks() {
     <h2>Mai ajánlat (${esc(P.today.day)}, a napi első futáskor rögzítve)</h2>${group(P.today.slips, 'Ma nincs jó ajánlat (nincs elég oddsos meccs, vagy a szelvények várható kifizetése túl gyenge).')}
     <h2>Holnapi előzetes (${esc(P.tomorrow.day)}, még változhat)</h2>${group(P.tomorrow.slips, 'Holnapra még nincs elég oddsos meccs.')}
     <h2>Papíros követés (1 egység/szelvény)</h2>
-    <p class="note">A mai ajánlatok rögzülnek, és a meccsek után kiértékelődnek. A „várható" oszlop az, amit a modell a szelvények építésekor ígért; ha tartósan elmarad a tényleges hozamtól lefelé, a modell túl optimista.</p>
+    <p class="note">A mai ajánlatok rögzülnek, és a meccsek után kiértékelődnek. A „háttérben mért” sorok ugyanazt a három típust mérik más formában (4/5 rendszer, sima 3-as kötés), hogy kiderüljön, melyik formátum a legjobb; a 3/3 a sima 3-as kötés. A „várható" oszlop az, amit a modell a szelvények építésekor ígért; ha tartósan elmarad a tényleges hozamtól lefelé, a modell túl optimista.</p>
     <div class="wrap"><table><tr><th>Szelvénytípus</th><th>Lezárt</th><th>Nyitott</th><th>Visszaváltva</th><th>Tényleges hozam</th><th>Várt hozam</th></tr>${trk || '<tr><td colspan=6>Az első lezárt szelvények után töltődik.</td></tr>'}</table></div>`;
 }
 

@@ -120,6 +120,8 @@ def main():
     for m, s in stack_info.items():
         log(f"  {m:7s} odds-integráció: {s['method']} (n={s['n']})")
     items = stack.apply(preds, odds_map, models, stack_info)
+    for it in items:
+        it["odds"] = odds_map.get(it["id"])  # nyers szorzók: a napi ajánlat szelvényei ezekből számolnak
     if api is not None:
         log(f"API kérések ebben a futásban: {api.requests_made}, napi hátralévő: {api.remaining}")
 

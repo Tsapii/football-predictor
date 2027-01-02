@@ -44,6 +44,12 @@ h2{font-size:16px;margin:22px 0 4px}
 .ok{color:var(--acc)}.no{color:#f85149}
 .empty{color:var(--mut);padding:30px 0;text-align:center}
 .wrap{overflow-x:auto}
+.slip .leg{display:grid;grid-template-columns:48px 1fr auto;gap:8px;padding:5px 0;border-bottom:1px solid var(--line);font-size:13px}
+.slip .leg small{color:var(--mut);display:block}
+.slip .st{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;font-size:12px;color:var(--mut)}
+.slip .st b{color:var(--txt);font-weight:600}
+.slip .ttl{font-weight:600;margin-bottom:4px}
+.slip .ttl small{color:var(--mut);font-weight:400;margin-left:6px}
 @media (max-width:520px){.row{grid-template-columns:130px 1fr 96px}}
 </style>
 </head>
@@ -56,6 +62,7 @@ h2{font-size:16px;margin:22px 0 4px}
 <main>
   <div class="tabs">
     <button id="t-matches" class="on">Meccsek</button>
+    <button id="t-picks">Napi ajánlat</button>
     <button id="t-perf">Teljesítmény</button>
   </div>
   <section id="matches">
@@ -66,6 +73,7 @@ h2{font-size:16px;margin:22px 0 4px}
     </div>
     <div class="grid" id="grid"></div>
   </section>
+  <section id="picks" hidden></section>
   <section id="perf" hidden></section>
 </main>
 <script>
@@ -177,6 +185,43 @@ function renderPerf() {
     <div class="wrap"><table><tr><th>Futás</th><th>Tanító meccs</th><th>Over 2.5</th><th>1X2</th></tr>${hist}</table></div>`;
 }
 
+const x = v => v == null ? '–' : '×' + Number(v).toFixed(2);
+function slipCard(s) {
+  const P = D.picks;
+  const legs = s.legs.map(l => `<div class="leg"><span>${timeOf(l.ts)}</span>
+      <span>${esc(l.home)} – ${esc(l.away)}<small>${esc(l.league)} · ${esc(l.label)}</small></span>
+      <span>@${l.odds.toFixed(2)}<small>${pct(l.p)}</small></span></div>`).join('');
+  const st = s.stats, k = s.k, n = s.n;
+  const res = s.result ? `<div class="st"><b class="${s.result.payout >= 1 ? 'ok' : 'no'}">${s.result.status === 'void' ? 'Érvénytelen (a tét visszajár)' : `${s.result.hits}/${n} találat · kifizetés ${x(s.result.payout)}`}</b></div>` : '';
+  return `<div class="card slip"><div class="ttl">${esc(P.pools[s.pool])} · ${esc(s.system)}<small>${esc(P.objectives[s.objective])}</small></div>${legs}
+    <div class="st"><span>Legalább ${k} találat: <b>${pct(st.p_atleast)}</b></span><span>Mind a ${n}: <b>${pct(st.p_all)}</b></span>
+      <span>Várható kifizetés: <b class="${st.ev >= 1 ? 'ok' : ''}">${(st.ev * 100).toFixed(0)}%</b></span></div>
+    <div class="st"><span>Mind bejön: <b>${x(st.ret_all)}</b></span><span>${k} találatnál: <b>${x(st.ret_k_min)}–${x(st.ret_k_max)}</b></span></div>${res}</div>`;
+}
+function renderPicks() {
+  const P = D.picks; if (!P) { $('#picks').innerHTML = '<div class="empty">Még nincs ajánlat.</div>'; return; }
+  const group = (slips, empty) => {
+    if (!slips.length) return `<div class="empty">${empty}</div>`;
+    return ['1x2', 'mixed'].map(pool => {
+      const list = slips.filter(s => s.pool === pool);
+      return list.length ? `<h2>${esc(P.pools[pool])}</h2><div class="grid">${list.map(slipCard).join('')}</div>` : '';
+    }).join('');
+  };
+  const trk = P.tracking.map(a => `<tr><td>${esc(P.pools[a.pool])} · ${esc(a.system)} · ${esc(P.objectives[a.objective])}</td>
+    <td>${a.n}</td><td>${a.open}</td><td>${a.n ? (a.returned).toFixed(1) : '–'}</td>
+    <td class="${a.roi > 0 ? 'ok' : a.roi < 0 ? 'no' : ''}">${a.roi == null ? '–' : (a.roi * 100).toFixed(0) + '%'}</td>
+    <td>${a.expected_roi == null ? '–' : (a.expected_roi * 100).toFixed(0) + '%'}</td></tr>`).join('');
+  $('#picks').innerHTML = `
+    <p class="note">Rendszerfogadás: a 3/4 négy tippből hármat, a 4/5 öt tippből négyet kér, a tét egyenlően oszlik az összes ilyen kötés között.
+    A kifizetés a tét többszöröse (×1,00 = a tét visszajön). A számok a modell valószínűségein és a Bet365 oddsain alapulnak, a meccseket függetlennek feltételezik.
+    <b>Nem fogadási tanács:</b> a modell még nem bizonyította, hogy pontosabb a piacnál, az oddsos kiértékelés ehhez kell. Addig a szelvények csak papíron követendők.</p>
+    <h2>Mai ajánlat (${esc(P.today.day)}, a napi első futáskor rögzítve)</h2>${group(P.today.slips, 'Mára nincs elég oddsos meccs szelvényhez.')}
+    <h2>Holnapi előzetes (${esc(P.tomorrow.day)}, még változhat)</h2>${group(P.tomorrow.slips, 'Holnapra még nincs elég oddsos meccs.')}
+    <h2>Papíros követés (1 egység/szelvény)</h2>
+    <p class="note">A mai ajánlatok rögzülnek, és a meccsek után kiértékelődnek. A „várható" oszlop az, amit a modell a szelvények építésekor ígért; ha tartósan elmarad a tényleges hozamtól lefelé, a modell túl optimista.</p>
+    <div class="wrap"><table><tr><th>Szelvénytípus</th><th>Lezárt</th><th>Nyitott</th><th>Visszaváltva</th><th>Tényleges hozam</th><th>Várt hozam</th></tr>${trk || '<tr><td colspan=6>Az első lezárt szelvények után töltődik.</td></tr>'}</table></div>`;
+}
+
 function setup() {
   const gen = new Date(D.generated_at);
   $('#sub').textContent = `Frissítve: ${gen.toLocaleString('hu-HU')} · ${D.n_train ?? 0} meccsből tanult · ${D.upcoming.length} közelgő meccs (${D.odds?.with_odds ?? 0} oddsszal)`;
@@ -188,12 +233,14 @@ function setup() {
     Object.entries(D.markets).map(([k, v]) => `<option value="${k}" ${k === 'over25' ? 'selected' : ''}>Rendezés: ${esc(v)}</option>`).join('');
   ['#f-league', '#f-day', '#f-sort'].forEach(s => $(s).addEventListener('change', renderMatches));
   $('#t-matches').onclick = () => tab('matches');
+  $('#t-picks').onclick = () => tab('picks');
   $('#t-perf').onclick = () => tab('perf');
-  renderMatches(); renderPerf();
+  renderMatches(); renderPicks(); renderPerf();
 }
 function tab(t) {
-  $('#matches').hidden = t !== 'matches'; $('#perf').hidden = t !== 'perf';
-  $('#t-matches').classList.toggle('on', t === 'matches'); $('#t-perf').classList.toggle('on', t === 'perf');
+  $('#matches').hidden = t !== 'matches'; $('#picks').hidden = t !== 'picks'; $('#perf').hidden = t !== 'perf';
+  $('#t-matches').classList.toggle('on', t === 'matches'); $('#t-picks').classList.toggle('on', t === 'picks');
+  $('#t-perf').classList.toggle('on', t === 'perf');
 }
 
 fetch('data/predictions.json', {cache: 'no-store'}).then(r => r.json()).then(d => { D = d; setup(); })

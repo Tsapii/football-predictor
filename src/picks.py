@@ -20,10 +20,15 @@ POOLS = {"mixed": "Vegyes (1X2, gólszám, BTTS)"}
 OBJECTIVES = {"safe": "Tuti", "value": "Rizikósabb", "high": "Nagy odds"}
 TOP = 12  # ennyi meccs közül keressük a legjobb kombinációt
 # Legalább ekkora eséllyel kell a szelvénynek k találatot elérnie (különben az "érték" és a "nagy odds" értelmetlenül kockázatos)
+SAFE_MIN_ODDS = 1.30   # a "Tuti" tippjeinek minimális szorzója
+SAFE_MIN_RET = 2.0     # a "Tuti" szelvény kifizetése (mind bejön) legalább a tét kétszerese legyen
+MAX_SAME_MARKET = 2    # egy szelvényen legfeljebb ennyi tipp lehet ugyanabból a piacból (a gólszint közös kockázat)
+MIN_EV = 0.85          # ennél rosszabb várható kifizetésű szelvényt nem ajánlunk
+UNDER_HAIRCUT = 0.02   # az idei gólszint miatt a modell az Under/Nem tippeket túlbecsüli
 MIN_P = {"value": {3: 0.45, 4: 0.30}, "high": {3: 0.20, 4: 0.12}}
 VOID_STATUS = ("PST", "CANC", "ABD", "AWD", "WO", "SUSP", "INT")
 
-VERSION = 3  # a szelvények építési módja; a régebbi, még le nem zárt mai szelvényeket újraépítjük
+VERSION = 4  # a szelvények építési módja; a régebbi, még le nem zárt mai szelvényeket újraépítjük
 SHRINK = 0.5  # a modell súlya a piaccal szemben, amíg az odds-integráció nem választotta a modellt (lásd stack.py)
 
 SCHEMA = """
@@ -68,6 +73,8 @@ def legs_for(m: dict, pool: str) -> list[dict]:
         o = odds.get(key)
         if p is None or not o or o < 1.05:
             continue
+        if key.startswith("under") or key == "btts_no":
+            p -= UNDER_HAIRCUT
         out.append({"fixture": m["id"], "market": key, "label": label, "p": float(p), "odds": float(o),
                     "ev": float(p) * float(o)})
     return out
@@ -101,7 +108,7 @@ def eval_system(legs: list[dict], k: int) -> dict:
 
 def _best_leg(legs: list[dict], objective: str):
     if objective == "safe":
-        return max(legs, key=lambda l: l["p"], default=None)
+        return max((l for l in legs if l["odds"] >= SAFE_MIN_ODDS), key=lambda l: l["p"], default=None)
     if objective == "value":
         ok = [l for l in legs if l["p"] >= 0.40]
         return max(ok, key=lambda l: l["ev"], default=None)
@@ -126,15 +133,20 @@ def build_slip(matches: list[dict], pool: str, k: int, n: int, objective: str):
     best = None
     for combo in itertools.combinations(picked, n):
         legs = [c[0] for c in combo]
+        if max(sum(1 for l in legs if l["market"] == mk) for mk in {l["market"] for l in legs}) > MAX_SAME_MARKET:
+            continue
         s = eval_system(legs, k)
         if objective == "safe":
-            crit = (True, s["p_atleast"], s["ev"])
+            ok = (s["ret_all"] or 0) >= SAFE_MIN_RET
+            crit = (ok, s["p_atleast"], s["ev"])
         else:
             ok = s["p_atleast"] >= MIN_P[objective][k]
             metric = s["ev"] if objective == "value" else (s["ret_all"] or 0)
             crit = (ok, metric if ok else s["p_atleast"], 0)
         if best is None or crit > best[0]:
             best = (crit, combo, s)
+    if best is None or best[2]["ev"] < MIN_EV:
+        return None
     _, combo, stats = best
     legs = []
     for leg, m in sorted(combo, key=lambda x: x[1]["ts"]):

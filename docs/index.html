@@ -212,8 +212,8 @@ function renderPicks() {
     <td class="${a.roi > 0 ? 'ok' : a.roi < 0 ? 'no' : ''}">${a.roi == null ? '–' : (a.roi * 100).toFixed(0) + '%'}</td>
     <td>${a.expected_roi == null ? '–' : (a.expected_roi * 100).toFixed(0) + '%'}</td></tr>`).join('');
   $('#picks').innerHTML = `
-    <p class="note">Rendszerfogadás: a 3/4 négy tippből hármat, a 4/5 öt tippből négyet kér, a tét egyenlően oszlik az összes ilyen kötés között.
-    A kifizetés a tét többszöröse (×1,00 = a tét visszajön). A számok a Bet365 oddsain és a valószínűségeken alapulnak (amíg a modell nem bizonyított a piaccal szemben, a modell és a piac átlaga, így a várható kifizetés nem hízik fel), a meccseket függetlennek feltételezik.
+    <p class="note">Rendszerfogadás: a 3/4 négy tippből hármat kér, a tét egyenlően oszlik az összes ilyen kötés között.
+    A kifizetés a tét többszöröse (×1,00 = a tét visszajön). A „Tuti” a legnagyobb találati eséllyel, a „Rizikósabb” jobb várható kifizetéssel, a „Nagy odds” nagy szorzóval, de legalább ~20% eséllyel számol. A számok a Bet365 oddsain és a valószínűségeken alapulnak (amíg a modell nem bizonyított a piaccal szemben, a modell és a piac átlaga, így a várható kifizetés nem hízik fel), a meccseket függetlennek feltételezik.
     <b>Nem fogadási tanács:</b> a modell még nem bizonyította, hogy pontosabb a piacnál, az oddsos kiértékelés ehhez kell. Addig a szelvények csak papíron követendők.</p>
     <h2>Mai ajánlat (${esc(P.today.day)}, a napi első futáskor rögzítve)</h2>${group(P.today.slips, 'Mára nincs elég oddsos meccs szelvényhez.')}
     <h2>Holnapi előzetes (${esc(P.tomorrow.day)}, még változhat)</h2>${group(P.tomorrow.slips, 'Holnapra még nincs elég oddsos meccs.')}

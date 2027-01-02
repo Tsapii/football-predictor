@@ -15,15 +15,15 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 BUDAPEST = ZoneInfo("Europe/Budapest")
-SYSTEMS = ((3, 4), (4, 5))
-POOLS = {"1x2": "1X2", "mixed": "Vegyes (1X2, gólszám, BTTS)"}
-OBJECTIVES = {"safe": "Legbiztosabb", "value": "Arany középút", "high": "Nagy odds"}
+SYSTEMS = ((3, 4),)
+POOLS = {"mixed": "Vegyes (1X2, gólszám, BTTS)"}
+OBJECTIVES = {"safe": "Tuti", "value": "Rizikósabb", "high": "Nagy odds"}
 TOP = 12  # ennyi meccs közül keressük a legjobb kombinációt
 # Legalább ekkora eséllyel kell a szelvénynek k találatot elérnie (különben az "érték" és a "nagy odds" értelmetlenül kockázatos)
-MIN_P = {"value": {3: 0.35, 4: 0.25}, "high": {3: 0.15, 4: 0.08}}
+MIN_P = {"value": {3: 0.45, 4: 0.30}, "high": {3: 0.20, 4: 0.12}}
 VOID_STATUS = ("PST", "CANC", "ABD", "AWD", "WO", "SUSP", "INT")
 
-VERSION = 2  # a szelvények építési módja; a régebbi, még le nem zárt mai szelvényeket újraépítjük
+VERSION = 3  # a szelvények építési módja; a régebbi, még le nem zárt mai szelvényeket újraépítjük
 SHRINK = 0.5  # a modell súlya a piaccal szemben, amíg az odds-integráció nem választotta a modellt (lásd stack.py)
 
 SCHEMA = """

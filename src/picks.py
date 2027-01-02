@@ -198,7 +198,7 @@ def build_all(matches: list[dict], shadow: bool = False) -> list[dict]:
     slips = []
     for pool in POOLS:
         for k, n in (SHADOW_SYSTEMS if shadow else SYSTEMS):
-            for obj in ("safe", "value", "high"):
+            for obj in ("safe", "value"):
                 s = build_slip(matches, pool, k, n, obj)
                 if s:
                     if shadow:
@@ -303,7 +303,7 @@ def run(con, upcoming: list[dict], now: datetime) -> dict:
         store_slips(con, today_str, build_all(_matches_on(upcoming, today, now_ts), shadow=True),
                     now.isoformat(timespec="seconds"))
         stored = [json.loads(p) for (p,) in con.execute("SELECT payload FROM slips WHERE day = ?", (today_str,))]
-    stored = [s for s in stored if not s.get("shadow")]
+    stored = [s for s in stored if not s.get("shadow") and s["objective"] != "high"]
     prev = build_all(_matches_on(upcoming, tomorrow, now_ts))
     order = {f"{p}|{k}/{n}|{o}": i for i, (p, (k, n), o) in enumerate(
         itertools.product(POOLS, SYSTEMS, OBJECTIVES))}
@@ -312,4 +312,4 @@ def run(con, upcoming: list[dict], now: datetime) -> dict:
     prev.sort(key=rank)
     return {"today": {"day": today_str, "slips": stored},
             "tomorrow": {"day": tomorrow.isoformat(), "slips": prev},
-            "tracking": tracking(con), "pools": POOLS, "objectives": OBJECTIVES}
+            "tracking": [a for a in tracking(con) if a["objective"] != "high"], "pools": POOLS, "objectives": OBJECTIVES}

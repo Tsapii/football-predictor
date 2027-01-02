@@ -131,6 +131,7 @@ def export(con, df: pd.DataFrame, items: list[dict], info: dict, demo: bool, exp
         "history": db.load_history(con),
         "odds": {"with_odds": sum(1 for u in upcoming if u["market"]), "stack": stack_info or {}},
         "picks": picks.run(con, upcoming, now),
+        "health": json.loads(db.meta_get(con, "health", "null")),
         "tuning": {"cfg": info.get("cfg"), "tuned_at": db.meta_get(con, "tuned_at"),
                    "log": json.loads(db.meta_get(con, "tuning_log", "[]"))},
     }

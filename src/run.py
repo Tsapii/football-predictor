@@ -5,6 +5,8 @@
   python -m src.run --demo      # szintetikus adattal (API kulcs nélkül)
 """
 import argparse
+import json
+import sys
 from datetime import datetime, timezone
 
 from . import db, demo, export, odds, stack, tuning
@@ -42,6 +44,8 @@ def main():
         return
 
     api = None
+    problems: list[str] = []  # letöltési hibák: ha van, a futás piros lesz és a dashboardon figyelmeztetés jelenik meg
+    status: dict[str, str] = {}
     if args.demo:
         path = DATA_DIR / "demo.db"
         path.unlink(missing_ok=True)
@@ -62,14 +66,20 @@ def main():
                 """Egy letöltési lépés; hiba esetén a futás a meglévő adattal folytatódik. True, ha elfogyott a keret."""
                 try:
                     fn(*a)
+                    status[name] = "ok"
                     return False
                 except QuotaExceeded as e:
                     con.commit()
+                    status[name] = "quota"
                     log(f"FIGYELEM: {name}: elfogyott a napi API-keret ({e}). A további letöltést kihagyom.")
+                    if name == "meccsek":
+                        problems.append(f"a napi API-keret elfogyott a meccsletöltés előtt ({e})")
                     return True
-                except Exception as e:  # nem kritikus: a tanítás a meglévő adattal folytatódik
+                except Exception as e:  # nem kritikus: a tanítás a meglévő adattal folytatódik, de a futás piros lesz
                     con.commit()
+                    status[name] = "fail"
                     log(f"FIGYELEM: {name} megszakadt: {e}")
+                    problems.append(f"{name}: {str(e)[:200]}")
                     return False
 
             if not dead:
@@ -88,6 +98,8 @@ def main():
             if not dead:
                 log("Sérültek...")
                 dead = step("sérültek", update_injuries, api, con, int(now.timestamp()), UPCOMING_DAYS, log)
+            if status.get("meccsek") == "ok":
+                db.meta_set(con, "fixtures_ok_at", now.isoformat(timespec="seconds"))
             if dead:
                 api.remaining = 0  # az odds-lekérést is kihagyjuk
 
@@ -97,7 +109,11 @@ def main():
                           db.stats_map(con))
 
     log("Modellválasztás...")
-    cfg = tuning.maybe_tune(con, df, now, force=args.force_tune, log=log)
+    if status.get("meccsek") in ("fail", "quota"):
+        log("  tuning kihagyva: a meccsletöltés nem sikerült, nincs új adat")
+        cfg = tuning.load_cfg(con)
+    else:
+        cfg = tuning.maybe_tune(con, df, now, force=args.force_tune, log=log)
 
     log("Tanulás és tippek...")
     info, preds = train_and_predict(df, int(now.timestamp()), cfg)
@@ -125,10 +141,22 @@ def main():
     if api is not None:
         log(f"API kérések ebben a futásban: {api.requests_made}, napi hátralévő: {api.remaining}")
 
+    if api is not None:
+        ok_at = db.meta_get(con, "fixtures_ok_at")
+        if ok_at:
+            age = (now - datetime.fromisoformat(ok_at)).days
+            if age >= 2 and not any("meccsletöltés" in p or p.startswith("meccsek") for p in problems):
+                problems.append(f"{age} napja nem sikerült új meccsadatot letölteni")
+        else:
+            problems.append("még nem volt sikeres meccsletöltés")
+    db.meta_set(con, "health", json.dumps({"ok": not problems, "problems": problems, "fixtures_ok_at": db.meta_get(con, "fixtures_ok_at")}))
     export.store_predictions(con, df, items, now.isoformat(timespec="seconds"))
     out = export.export(con, df, items, info, args.demo, EXPORT_DIR, now, stack_info)
     log(f"Kész: {len(out['upcoming'])} jövőbeli meccs tippje ({out['odds']['with_odds']} oddsszal), "
         f"{len(out['settled'])} lezárt nyomkövetve -> {EXPORT_DIR / 'predictions.json'}")
+    if problems:
+        log("HIBA: " + "; ".join(problems))
+        sys.exit(1)  # piros futás: a mentés és a telepítés ettől még lefut (lásd a workflow-t)
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.45 system-ui,-ap
 header{padding:20px 16px 8px;max-width:1100px;margin:0 auto}
 h1{margin:0;font-size:22px}
 .sub{color:var(--mut);font-size:13px;margin-top:2px}
+.banner.bad{background:#5a1010;color:#ffb0b0}
 .banner{background:#5a3b00;color:#ffd58a;padding:8px 16px;text-align:center;font-size:13px}
 main{max-width:1100px;margin:0 auto;padding:8px 16px 40px}
 .tabs{display:flex;gap:6px;margin:12px 0}
@@ -225,7 +226,8 @@ function renderPicks() {
 function setup() {
   const gen = new Date(D.generated_at);
   $('#sub').textContent = `Frissítve: ${gen.toLocaleString('hu-HU')} · ${D.n_train ?? 0} meccsből tanult · ${D.upcoming.length} közelgő meccs (${D.odds?.with_odds ?? 0} oddsszal)`;
-  if (D.demo) $('#banner').innerHTML = '<div class="banner">DEMÓ ADAT – szintetikus meccsek, az első éles futás után lecserélődik.</div>';
+  if (D.health && !D.health.ok) $('#banner').innerHTML = `<div class="banner bad">FIGYELEM: az adatletöltés hibás, a tippek régi adatra épülhetnek. ${esc(D.health.problems.join(' · '))}</div>`;
+  else if (D.demo) $('#banner').innerHTML = '<div class="banner">DEMÓ ADAT – szintetikus meccsek, az első éles futás után lecserélődik.</div>';
   $('#f-league').innerHTML = '<option value="">Minden liga</option>' + D.leagues.map(l => `<option>${esc(l)}</option>`).join('');
   const days = [...new Set(D.upcoming.map(g => dayKey(g.ts)))];
   $('#f-day').innerHTML = '<option value="">Minden nap</option>' + days.map(d => `<option>${esc(d)}</option>`).join('');

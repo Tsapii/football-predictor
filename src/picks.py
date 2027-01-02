@@ -162,8 +162,8 @@ def build_slip(matches: list[dict], pool: str, k: int, n: int, objective: str):
 
 
 def build_buli(matches: list[dict], pool: str):
-    """"Buli": legfeljebb 3 külön (nem összekötött) tét, egyenként ~2,0-2,5-ös szorzóval, a legesélyesebb tippekkel.
-    Technikailag 1/n rendszer: a tét egyenlően oszlik a tippek között, mindegyik külön nyer vagy veszít."""
+    """"Buli": egyetlen kötés legfeljebb 3 tippel, tippenként ~2,0-2,5-ös szorzóval, a legesélyesebb tippekkel.
+    Mind bejövetelekor fizet (n/n), az eredő szorzó a tippek szorzata."""
     picked = []
     for m in matches:
         ok = [l for l in legs_for(m, pool) if BULI_ODDS[0] <= l["odds"] <= BULI_ODDS[1] and l["ev"] >= BULI_MIN_EV]
@@ -181,10 +181,10 @@ def build_buli(matches: list[dict], pool: str):
     if len(chosen) < 2:
         return None
     n = len(chosen)
-    stats = eval_system([c[0] for c in chosen], 1)
+    stats = eval_system([c[0] for c in chosen], n)
     legs = [{**leg, "ts": m["ts"], "league": m["league"], "home": m["home"], "away": m["away"]}
             for leg, m in sorted(chosen, key=lambda x: x[1]["ts"])]
-    return {"v": VERSION, "key": f"{pool}|1/{n}|buli", "pool": pool, "system": f"1/{n}", "k": 1, "n": n,
+    return {"v": VERSION, "key": f"{pool}|{n}/{n}|buli", "pool": pool, "system": f"{n}/{n}", "k": n, "n": n,
             "objective": "buli", "legs": legs, "stats": stats}
 
 

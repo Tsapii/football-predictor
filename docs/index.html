@@ -213,7 +213,7 @@ function renderPicks() {
     <td>${a.expected_roi == null ? '–' : (a.expected_roi * 100).toFixed(0) + '%'}</td></tr>`).join('');
   $('#picks').innerHTML = `
     <p class="note">Rendszerfogadás: a 3/4 négy tippből hármat, a 4/5 öt tippből négyet kér, a tét egyenlően oszlik az összes ilyen kötés között.
-    A kifizetés a tét többszöröse (×1,00 = a tét visszajön). A számok a modell valószínűségein és a Bet365 oddsain alapulnak, a meccseket függetlennek feltételezik.
+    A kifizetés a tét többszöröse (×1,00 = a tét visszajön). A számok a Bet365 oddsain és a valószínűségeken alapulnak (amíg a modell nem bizonyított a piaccal szemben, a modell és a piac átlaga, így a várható kifizetés nem hízik fel), a meccseket függetlennek feltételezik.
     <b>Nem fogadási tanács:</b> a modell még nem bizonyította, hogy pontosabb a piacnál, az oddsos kiértékelés ehhez kell. Addig a szelvények csak papíron követendők.</p>
     <h2>Mai ajánlat (${esc(P.today.day)}, a napi első futáskor rögzítve)</h2>${group(P.today.slips, 'Mára nincs elég oddsos meccs szelvényhez.')}
     <h2>Holnapi előzetes (${esc(P.tomorrow.day)}, még változhat)</h2>${group(P.tomorrow.slips, 'Holnapra még nincs elég oddsos meccs.')}

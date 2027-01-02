@@ -23,6 +23,9 @@ TOP = 12  # ennyi meccs közül keressük a legjobb kombinációt
 MIN_P = {"value": {3: 0.35, 4: 0.25}, "high": {3: 0.15, 4: 0.08}}
 VOID_STATUS = ("PST", "CANC", "ABD", "AWD", "WO", "SUSP", "INT")
 
+VERSION = 2  # a szelvények építési módja; a régebbi, még le nem zárt mai szelvényeket újraépítjük
+SHRINK = 0.5  # a modell súlya a piaccal szemben, amíg az odds-integráció nem választotta a modellt (lásd stack.py)
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS slips(
   day TEXT, key TEXT, created_at TEXT, payload TEXT, PRIMARY KEY(day, key));
@@ -37,18 +40,29 @@ def outcome(market: str, hg: int, ag: int) -> bool:
             "btts_yes": hg > 0 and ag > 0, "btts_no": not (hg > 0 and ag > 0)}[market]
 
 
+def _adj(m: dict, mkey: str, p: float, negate: bool = False) -> float:
+    """Amíg egy piacon a csak-modell módszer dönt, a valószínűséget a piaci (árrés nélküli) értékkel átlagoljuk.
+    Különben a szelvényépítő éppen ott találna "értéket", ahol a modell a legtöbbet téved a piachoz képest."""
+    mk = (m.get("market") or {}).get(mkey)
+    if mk is None or (m.get("source") or {}).get(mkey, "base") != "base":
+        return p
+    return SHRINK * p + (1 - SHRINK) * (1 - mk if negate else mk)
+
+
 def legs_for(m: dict, pool: str) -> list[dict]:
     probs, odds = m["probs"], m.get("odds") or {}
-    cand = [("home", "Hazai győzelem", probs.get("home")), ("draw", "Döntetlen", probs.get("draw")),
-            ("away", "Vendég győzelem", probs.get("away"))]
+    cand = [(k, lab, _adj(m, k, probs[k])) for k, lab in
+            (("home", "Hazai győzelem"), ("draw", "Döntetlen"), ("away", "Vendég győzelem")) if probs.get(k) is not None]
     if pool == "mixed":
         for k, lab in (("15", "1.5"), ("25", "2.5"), ("35", "3.5")):
             p = probs.get("over" + k)
             if p is not None:
-                cand += [("over" + k, f"Over {lab}", p), ("under" + k, f"Under {lab}", 1 - p)]
+                cand += [("over" + k, f"Over {lab}", _adj(m, "over" + k, p)),
+                         ("under" + k, f"Under {lab}", _adj(m, "over" + k, 1 - p, negate=True))]
         p = probs.get("btts")
         if p is not None:
-            cand += [("btts_yes", "Mindkét csapat lő gólt", p), ("btts_no", "Nem lő mindkét csapat", 1 - p)]
+            cand += [("btts_yes", "Mindkét csapat lő gólt", _adj(m, "btts", p)),
+                     ("btts_no", "Nem lő mindkét csapat", _adj(m, "btts", 1 - p, negate=True))]
     out = []
     for key, label, p in cand:
         o = odds.get(key)
@@ -125,7 +139,7 @@ def build_slip(matches: list[dict], pool: str, k: int, n: int, objective: str):
     legs = []
     for leg, m in sorted(combo, key=lambda x: x[1]["ts"]):
         legs.append({**leg, "ts": m["ts"], "league": m["league"], "home": m["home"], "away": m["away"]})
-    return {"key": f"{pool}|{k}/{n}|{objective}", "pool": pool, "system": f"{k}/{n}", "k": k, "n": n,
+    return {"v": VERSION, "key": f"{pool}|{k}/{n}|{objective}", "pool": pool, "system": f"{k}/{n}", "k": k, "n": n,
             "objective": objective, "legs": legs, "stats": stats}
 
 
@@ -163,7 +177,7 @@ def settle(con):
     con.executescript(SCHEMA)
     for day, key, payload in con.execute("SELECT day, key, payload FROM slips").fetchall():
         s = json.loads(payload)
-        if "result" in s:
+        if "result" in s or not s.get("legs"):
             continue
         fx = {}
         for leg in s["legs"]:
@@ -217,6 +231,8 @@ def run(con, upcoming: list[dict], now: datetime) -> dict:
     settle(con)
     con.executescript(SCHEMA)
     today_str = today.isoformat()
+    con.execute("DELETE FROM slips WHERE day = ? AND COALESCE(json_extract(payload, '$.v'), 0) != ? "
+                "AND json_extract(payload, '$.result') IS NULL", (today_str, VERSION))
     stored = [json.loads(p) for (p,) in con.execute("SELECT payload FROM slips WHERE day = ?", (today_str,))]
     if not stored:
         stored = build_all(_matches_on(upcoming, today, now_ts))

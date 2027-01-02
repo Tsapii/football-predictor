@@ -147,8 +147,9 @@ def main():
             age = (now - datetime.fromisoformat(ok_at)).days
             if age >= 2 and not any("meccsletöltés" in p or p.startswith("meccsek") for p in problems):
                 problems.append(f"{age} napja nem sikerült új meccsadatot letölteni")
-        else:
-            problems.append("még nem volt sikeres meccsletöltés")
+        elif status.get("meccsek") not in ("fail", "quota"):
+            # első futás a hibajelzéssel: az eddigi adat rendben volt, innen számoljuk az "utolsó sikeres" időpontot
+            db.meta_set(con, "fixtures_ok_at", now.isoformat(timespec="seconds"))
     db.meta_set(con, "health", json.dumps({"ok": not problems, "problems": problems, "fixtures_ok_at": db.meta_get(con, "fixtures_ok_at")}))
     export.store_predictions(con, df, items, now.isoformat(timespec="seconds"))
     out = export.export(con, df, items, info, args.demo, EXPORT_DIR, now, stack_info)

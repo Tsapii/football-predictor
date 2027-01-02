@@ -18,8 +18,8 @@ BUDAPEST = ZoneInfo("Europe/Budapest")
 SYSTEMS = ((3, 4),)
 POOLS = {"mixed": "Vegyes (1X2, gólszám, BTTS)"}
 OBJECTIVES = {"safe": "Tuti", "value": "Rizikósabb", "high": "Nagy odds", "buli": "Buli"}
-BULI_ODDS = (1.9, 2.5)   # a "Buli" szelvény eredő szorzója ebben a sávban legyen
-BULI_MIN_P = 0.30        # és mind bejöjjön legalább ennyi eséllyel
+BULI_ODDS = (1.95, 2.55)  # a "Buli" tippjeinek egyenkénti szorzója ebben a sávban legyen
+BULI_MIN_EV = 0.92        # és a tipp várható kifizetése ne legyen rossz
 TOP = 12  # ennyi meccs közül keressük a legjobb kombinációt
 # Legalább ekkora eséllyel kell a szelvénynek k találatot elérnie (különben az "érték" és a "nagy odds" értelmetlenül kockázatos)
 SAFE_MIN_ODDS = 1.30   # a "Tuti" tippjeinek minimális szorzója
@@ -162,35 +162,29 @@ def build_slip(matches: list[dict], pool: str, k: int, n: int, objective: str):
 
 
 def build_buli(matches: list[dict], pool: str):
-    """Sima kötés (mind bejön), 2-3 tippel, az eredő szorzó ~2,0-2,5; a legnagyobb találati eséllyel."""
+    """"Buli": legfeljebb 3 külön (nem összekötött) tét, egyenként ~2,0-2,5-ös szorzóval, a legesélyesebb tippekkel.
+    Technikailag 1/n rendszer: a tét egyenlően oszlik a tippek között, mindegyik külön nyer vagy veszít."""
     picked = []
     for m in matches:
-        ok = [l for l in legs_for(m, pool) if l["odds"] >= 1.25 and l["ev"] >= 0.90]
+        ok = [l for l in legs_for(m, pool) if BULI_ODDS[0] <= l["odds"] <= BULI_ODDS[1] and l["ev"] >= BULI_MIN_EV]
         if ok:
             picked.append((max(ok, key=lambda l: l["p"]), m))
     picked.sort(key=lambda x: x[0]["p"], reverse=True)
-    picked = picked[:TOP]
-    best = None
-    for n in (2, 3):
-        for combo in itertools.combinations(picked, n):
-            legs = [c[0] for c in combo]
-            if max(sum(1 for l in legs if l["market"] == mk) for mk in {l["market"] for l in legs}) > MAX_SAME_MARKET:
-                continue
-            tot = math.prod(l["odds"] for l in legs)
-            if not BULI_ODDS[0] <= tot <= BULI_ODDS[1]:
-                continue
-            st = eval_system(legs, n)
-            if st["p_all"] < BULI_MIN_P or st["ev"] < MIN_EV:
-                continue
-            crit = (st["p_all"], st["ev"])
-            if best is None or crit > best[0]:
-                best = (crit, combo, st, n)
-    if best is None:
+    chosen, cnt = [], {}
+    for leg, m in picked:
+        if cnt.get(leg["market"], 0) >= MAX_SAME_MARKET:
+            continue
+        chosen.append((leg, m))
+        cnt[leg["market"]] = cnt.get(leg["market"], 0) + 1
+        if len(chosen) == 3:
+            break
+    if len(chosen) < 2:
         return None
-    _, combo, stats, n = best
+    n = len(chosen)
+    stats = eval_system([c[0] for c in chosen], 1)
     legs = [{**leg, "ts": m["ts"], "league": m["league"], "home": m["home"], "away": m["away"]}
-            for leg, m in sorted(combo, key=lambda x: x[1]["ts"])]
-    return {"v": VERSION, "key": f"{pool}|{n}/{n}|buli", "pool": pool, "system": f"{n}/{n}", "k": n, "n": n,
+            for leg, m in sorted(chosen, key=lambda x: x[1]["ts"])]
+    return {"v": VERSION, "key": f"{pool}|1/{n}|buli", "pool": pool, "system": f"1/{n}", "k": 1, "n": n,
             "objective": "buli", "legs": legs, "stats": stats}
 
 

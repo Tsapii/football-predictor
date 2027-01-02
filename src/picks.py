@@ -17,7 +17,9 @@ from zoneinfo import ZoneInfo
 BUDAPEST = ZoneInfo("Europe/Budapest")
 SYSTEMS = ((3, 4),)
 POOLS = {"mixed": "Vegyes (1X2, gólszám, BTTS)"}
-OBJECTIVES = {"safe": "Tuti", "value": "Rizikósabb", "high": "Nagy odds"}
+OBJECTIVES = {"safe": "Tuti", "value": "Rizikósabb", "high": "Nagy odds", "buli": "Buli"}
+BULI_ODDS = (1.9, 2.5)   # a "Buli" szelvény eredő szorzója ebben a sávban legyen
+BULI_MIN_P = 0.30        # és mind bejöjjön legalább ennyi eséllyel
 TOP = 12  # ennyi meccs közül keressük a legjobb kombinációt
 # Legalább ekkora eséllyel kell a szelvénynek k találatot elérnie (különben az "érték" és a "nagy odds" értelmetlenül kockázatos)
 SAFE_MIN_ODDS = 1.30   # a "Tuti" tippjeinek minimális szorzója
@@ -159,16 +161,53 @@ def build_slip(matches: list[dict], pool: str, k: int, n: int, objective: str):
             "objective": objective, "legs": legs, "stats": stats}
 
 
+def build_buli(matches: list[dict], pool: str):
+    """Sima kötés (mind bejön), 2-3 tippel, az eredő szorzó ~2,0-2,5; a legnagyobb találati eséllyel."""
+    picked = []
+    for m in matches:
+        ok = [l for l in legs_for(m, pool) if l["odds"] >= 1.25 and l["ev"] >= 0.90]
+        if ok:
+            picked.append((max(ok, key=lambda l: l["p"]), m))
+    picked.sort(key=lambda x: x[0]["p"], reverse=True)
+    picked = picked[:TOP]
+    best = None
+    for n in (2, 3):
+        for combo in itertools.combinations(picked, n):
+            legs = [c[0] for c in combo]
+            if max(sum(1 for l in legs if l["market"] == mk) for mk in {l["market"] for l in legs}) > MAX_SAME_MARKET:
+                continue
+            tot = math.prod(l["odds"] for l in legs)
+            if not BULI_ODDS[0] <= tot <= BULI_ODDS[1]:
+                continue
+            st = eval_system(legs, n)
+            if st["p_all"] < BULI_MIN_P or st["ev"] < MIN_EV:
+                continue
+            crit = (st["p_all"], st["ev"])
+            if best is None or crit > best[0]:
+                best = (crit, combo, st, n)
+    if best is None:
+        return None
+    _, combo, stats, n = best
+    legs = [{**leg, "ts": m["ts"], "league": m["league"], "home": m["home"], "away": m["away"]}
+            for leg, m in sorted(combo, key=lambda x: x[1]["ts"])]
+    return {"v": VERSION, "key": f"{pool}|{n}/{n}|buli", "pool": pool, "system": f"{n}/{n}", "k": n, "n": n,
+            "objective": "buli", "legs": legs, "stats": stats}
+
+
 def build_all(matches: list[dict], shadow: bool = False) -> list[dict]:
     slips = []
     for pool in POOLS:
         for k, n in (SHADOW_SYSTEMS if shadow else SYSTEMS):
-            for obj in OBJECTIVES:
+            for obj in ("safe", "value", "high"):
                 s = build_slip(matches, pool, k, n, obj)
                 if s:
                     if shadow:
                         s["shadow"] = True
                     slips.append(s)
+        if not shadow:
+            b = build_buli(matches, pool)
+            if b:
+                slips.append(b)
     return slips
 
 
@@ -255,6 +294,11 @@ def run(con, upcoming: list[dict], now: datetime) -> dict:
     if not stored:
         stored = build_all(_matches_on(upcoming, today, now_ts))
         store_slips(con, today_str, stored, now.isoformat(timespec="seconds"))
+    if not any(s["objective"] == "buli" for s in stored):  # a napközben bevezetett típus pótlása a már rögzített napra
+        extra = [b for pool in POOLS if (b := build_buli(_matches_on(upcoming, today, now_ts), pool))]
+        if extra:
+            store_slips(con, today_str, extra, now.isoformat(timespec="seconds"))
+            stored += extra
     if not any(s.get("shadow") for s in stored):
         store_slips(con, today_str, build_all(_matches_on(upcoming, today, now_ts), shadow=True),
                     now.isoformat(timespec="seconds"))
@@ -263,8 +307,9 @@ def run(con, upcoming: list[dict], now: datetime) -> dict:
     prev = build_all(_matches_on(upcoming, tomorrow, now_ts))
     order = {f"{p}|{k}/{n}|{o}": i for i, (p, (k, n), o) in enumerate(
         itertools.product(POOLS, SYSTEMS, OBJECTIVES))}
-    stored.sort(key=lambda s: order.get(s["key"], 99))
-    prev.sort(key=lambda s: order.get(s["key"], 99))
+    rank = lambda s: (s["objective"] == "buli", order.get(s["key"], 99))
+    stored.sort(key=rank)
+    prev.sort(key=rank)
     return {"today": {"day": today_str, "slips": stored},
             "tomorrow": {"day": tomorrow.isoformat(), "slips": prev},
             "tracking": tracking(con), "pools": POOLS, "objectives": OBJECTIVES}

@@ -4,6 +4,10 @@ on:
   schedule:
     - cron: "15 5,15 * * *"   # naponta kétszer (UTC): eredmények + új tippek
   workflow_dispatch:
+    inputs:
+      stats_budget:
+        description: "Meccsstatisztika-letöltés felső határa (kérés/futás); a napi keret továbbra is korlátoz"
+        default: "2500"
 
 permissions:
   contents: write
@@ -40,6 +44,7 @@ jobs:
         run: python -m src.run
         env:
           API_FOOTBALL_KEY: ${{ secrets.API_FOOTBALL_KEY }}
+          STATS_BUDGET: ${{ inputs.stats_budget || '2500' }}
 
       - name: Save database to data branch
         if: ${{ !cancelled() && hashFiles('data/football.db') != '' }}  # hiba esetén is mentjük az addigi adatot
